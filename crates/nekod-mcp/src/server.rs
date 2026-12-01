@@ -4,7 +4,7 @@
 //! Enforces strict read-only vs. mutating tool separation, explicit authorization flags for
 //! workspace writes and process inspection, and singleplayer / anti-cheat safety refusals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,9 @@ use nekod_manifest::{
 };
 use nekod_trainer_manager::{CompatibilityEvidence, NewCompatibilityRecord, compute_compatibility};
 use nekod_trainer_runtime::{
-    UnityBridgePayload, UnityFlavor, UnityLoaderKind, probe_nekod_ue4ss_bridge_readonly,
+    StandaloneExportRequest, StandaloneTargetKind, UnityBridgePayload, UnityFlavor,
+    UnityLoaderKind, compile_unity_standalone_dll, generate_standalone_project,
+    inspect_unity_standalone_readiness, probe_nekod_ue4ss_bridge_readonly,
     probe_nekod_unity_bridge_readonly,
 };
 use nekod_trainer_sdk::{
@@ -293,6 +295,7 @@ impl NekodMcpServer {
             "generate_trainer_template" => self.tool_generate_trainer_template(args),
             "forge_nmod_package" => self.tool_forge_nmod_package(args),
             "pack_nmod_archive" => self.tool_pack_nmod_archive(args),
+            "export_standalone_mod" => self.tool_export_standalone_mod(args),
             "analyze_ct_file" => self.tool_analyze_ct_file(args),
             "check_game_version" => self.tool_check_game_version(args),
             "validate_compatibility" => self.tool_validate_compatibility(args),
@@ -917,6 +920,120 @@ impl NekodMcpServer {
             "local_nmods_copy": local_nmods_copy,
             "archive_sha256": archive_sha256,
             "archive_size_bytes": archive_size_bytes
+        }))
+    }
+
+    fn tool_export_standalone_mod(&self, args: &Value) -> Result<Value, McpError> {
+        let package_dir = PathBuf::from(req_str(args, "package_dir")?);
+        if !package_dir.is_dir() {
+            return Err(McpError::InvalidParams(format!(
+                "package_dir '{}' is not a directory",
+                package_dir.display()
+            )));
+        }
+        let (manifest, _, _) = load_any_package_from_dir(&package_dir)?;
+
+        let game_install_dir = opt_str(args, "game_install_dir").map(PathBuf::from);
+        let source_only = args
+            .get("source_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let project = generate_standalone_project(&StandaloneExportRequest {
+            package_dir: package_dir.clone(),
+            manifest,
+            game_install_dir: game_install_dir.clone(),
+            fallback_bepinex_core_dir: None,
+            profile_hotkeys: BTreeMap::new(),
+        })
+        .map_err(|e| McpError::Execution(e.to_string()))?;
+
+        let readiness = inspect_unity_standalone_readiness(
+            project.target_kind,
+            game_install_dir.as_deref(),
+            None,
+        );
+        let can_compile_dll = project.target_kind != StandaloneTargetKind::UnrealUe4ss
+            && !source_only
+            && readiness.can_compile;
+
+        let resolved_out = if let Some(raw_out) = opt_str(args, "output_path") {
+            PathBuf::from(raw_out)
+        } else {
+            let parent = package_dir.parent().unwrap_or(package_dir.as_path());
+            match project.target_kind {
+                StandaloneTargetKind::UnrealUe4ss => {
+                    parent.join(format!("{}-ue4ss-standalone.zip", project.ue4ss_mod_folder))
+                }
+                StandaloneTargetKind::UnityMono | StandaloneTargetKind::UnityIl2cpp => {
+                    if can_compile_dll {
+                        parent.join(format!("{}.dll", project.assembly_name))
+                    } else {
+                        parent.join(format!("{}-standalone-src.zip", project.assembly_name))
+                    }
+                }
+            }
+        };
+
+        if let Some(parent) = resolved_out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| McpError::Execution(e.to_string()))?;
+        }
+
+        let (artifact_kind, has_imgui_menu, notes) = match project.target_kind {
+            StandaloneTargetKind::UnrealUe4ss => {
+                write_standalone_zip(&project.files, &resolved_out)?;
+                (
+                    "ue4ss_zip",
+                    false,
+                    vec![format!(
+                        "Extract {}/ into <Game>/<Project>/Binaries/Win64/ue4ss/Mods/",
+                        project.ue4ss_mod_folder
+                    )],
+                )
+            }
+            StandaloneTargetKind::UnityMono | StandaloneTargetKind::UnityIl2cpp => {
+                if can_compile_dll {
+                    let gdir = game_install_dir.as_deref().ok_or_else(|| {
+                        McpError::InvalidParams(
+                            "game_install_dir required for DLL compile".to_owned(),
+                        )
+                    })?;
+                    let compiled = compile_unity_standalone_dll(&project, gdir, None)
+                        .map_err(|e| McpError::Execution(e.to_string()))?;
+                    fs::write(&resolved_out, &compiled.dll_bytes)
+                        .map_err(|e| McpError::Execution(e.to_string()))?;
+                    (
+                        "unity_dll",
+                        compiled.has_imgui_menu,
+                        vec![format!(
+                            "Compiled with .NET SDK {}; copy to <Game>/BepInEx/plugins/",
+                            compiled.dotnet_version
+                        )],
+                    )
+                } else {
+                    write_standalone_zip(&project.files, &resolved_out)?;
+                    let mut out_notes = readiness.missing_reasons;
+                    out_notes.push("Exported build-ready standalone C# source zip.".to_owned());
+                    ("unity_source_zip", project.has_imgui_reference, out_notes)
+                }
+            }
+        };
+
+        let out_bytes = fs::read(&resolved_out).map_err(|e| McpError::Execution(e.to_string()))?;
+        Ok(json!({
+            "exported": true,
+            "artifact_kind": artifact_kind,
+            "output_path": resolved_out,
+            "plugin_guid": project.plugin_guid,
+            "assembly_name": project.assembly_name,
+            "feature_count": project.feature_count,
+            "has_imgui_menu": has_imgui_menu,
+            "embedded_asset_count": project.embedded_asset_count,
+            "sha256": sha256_hex_bytes(&out_bytes),
+            "size_bytes": out_bytes.len(),
+            "notes": notes
         }))
     }
 
@@ -1846,6 +1963,23 @@ fn pack_nmod_dir_to_archive(
     ))
 }
 
+fn write_standalone_zip(files: &[(String, Vec<u8>)], dest: &Path) -> Result<(), McpError> {
+    let file = fs::File::create(dest).map_err(|e| McpError::Execution(e.to_string()))?;
+    let mut zw = zip::ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (rel, bytes) in files {
+        validate_relative_path(rel).map_err(|e| McpError::InvalidParams(e.to_string()))?;
+        let norm = rel.replace('\\', "/");
+        zw.start_file(&norm, opts)
+            .map_err(|e| McpError::Execution(e.to_string()))?;
+        zw.write_all(bytes)
+            .map_err(|e| McpError::Execution(e.to_string()))?;
+    }
+    zw.finish()
+        .map_err(|e| McpError::Execution(e.to_string()))?;
+    Ok(())
+}
+
 fn load_trainer_from_args(
     core: &NekodAppService,
     args: &Value,
@@ -1947,6 +2081,9 @@ fn tool_metadata_json(spec: &McpToolSpec) -> Value {
         }
         "pack_nmod_archive" => {
             "Validate (with optional SHA-256 recomputation) and pack a .nmod package directory into a portable .nmod ZIP archive, optionally staging directly into local data_dir/nmods/ (requires authorize_write: true)."
+        }
+        "export_standalone_mod" => {
+            "Compile and export a validated Unity (.dll or source .zip) or UE4SS (.zip) .nmod package into a self-contained standalone mod that runs without Nekod (requires authorize_write: true)."
         }
         "analyze_ct_file" => {
             "Statically analyze a Cheat Engine .CT XML table, reporting convertible declarative entries vs safely rejected Lua/alloc scripts (read-only)."
@@ -2088,6 +2225,17 @@ fn schema_for_tool(name: &str) -> Value {
                 "output_nmod_path": { "type": "string" },
                 "install_to_local_nmods": { "type": "boolean" },
                 "recompute_checksums": { "type": "boolean" }
+            }
+        }),
+        "export_standalone_mod" => json!({
+            "type": "object",
+            "required": ["authorize_write", "package_dir"],
+            "properties": {
+                "authorize_write": { "type": "boolean" },
+                "package_dir": { "type": "string" },
+                "game_install_dir": { "type": "string" },
+                "output_path": { "type": "string" },
+                "source_only": { "type": "boolean" }
             }
         }),
         "analyze_ct_file" => json!({

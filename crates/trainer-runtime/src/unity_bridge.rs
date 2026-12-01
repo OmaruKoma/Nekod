@@ -403,7 +403,7 @@ pub enum UnityFeatureBinding {
     },
 }
 
-fn build_invoke_method_call(
+pub(crate) fn build_invoke_method_call(
     class_name: &str,
     method_name: &str,
     args: &[Value],
@@ -463,7 +463,7 @@ impl UnityBridgeRuntime {
         }
     }
 
-    fn validate_payload(payload: &UnityBridgePayload) -> Result<(), RuntimeError> {
+    pub(crate) fn validate_payload(payload: &UnityBridgePayload) -> Result<(), RuntimeError> {
         if !payload.schema_version.starts_with("1.") {
             return Err(RuntimeError::InvalidPayload(format!(
                 "unsupported unity_bridge_v1 schema_version '{}'",

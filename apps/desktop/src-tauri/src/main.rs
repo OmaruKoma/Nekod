@@ -922,6 +922,22 @@ shellExecute("https://modengine.net")
         assert!(export_res.as_str().is_some());
         assert!(exported_nmod.is_file());
 
+        let exported_standalone_zip = root.join("exported-standalone-src.zip");
+        let sa_res = invoke_json(
+            &webview,
+            "export_standalone_mod",
+            serde_json::json!({
+                "trainerId": "dev.example.unpacked-nmod",
+                "gameInstallDir": null,
+                "outputPath": exported_standalone_zip.to_string_lossy()
+            }),
+        )
+        .expect("export_standalone_mod");
+        assert_eq!(sa_res["artifact_kind"], "unity_source_zip");
+        assert_eq!(sa_res["feature_count"], 3);
+        assert_eq!(sa_res["plugin_guid"], "dev.example.unpacked-nmod");
+        assert!(exported_standalone_zip.is_file());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1787,6 +1787,44 @@ export default function App() {
     }
   }
 
+  async function handleExportStandalone(trainer: TrainerDetailView) {
+    try {
+      setBusyAction("export-standalone");
+      setError(null);
+      const res = await nekodApi.exportStandaloneMod(
+        trainer.trainer_id,
+        selectedGame?.game.install_dir ?? null,
+        null,
+      );
+      if (res) {
+        if (res.artifact_kind === "unity_dll") {
+          setStatusMsg(
+            mRef.current.app.standaloneDllExportedStatus(
+              res.output_path,
+              res.has_imgui_menu,
+            ),
+          );
+        } else {
+          setStatusMsg(
+            mRef.current.app.standaloneZipExportedStatus(
+              res.output_path,
+              res.notes[0] ?? "",
+            ),
+          );
+        }
+        pushHudToast(
+          mRef.current.app.standaloneExportedToast(res.artifact_kind),
+          "ok",
+        );
+      }
+    } catch (e) {
+      if (soundEnabled) soundFx.error();
+      setError(String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleIngestTrainer() {
     if (!trainerDir.trim()) return;
     try {
@@ -2599,6 +2637,7 @@ export default function App() {
                   onUninstallTrainer={(t) => void handleUninstallTrainer(t)}
                   onSetConfirmDeleteTrainerId={setConfirmDeleteTrainerId}
                   onExportNmod={(t) => void handleExportNmod(t)}
+                  onExportStandalone={(t) => void handleExportStandalone(t)}
                   onApplyFeature={(f) => void handleApplyFeature(f)}
                   onFeatureInputChange={(tid, fid, val) => {
                     setFeatureInputsByTrainer((prev) => ({

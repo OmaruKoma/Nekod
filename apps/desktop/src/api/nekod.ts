@@ -298,6 +298,17 @@ export interface LaunchGameResult {
   target: string;
 }
 
+export interface StandaloneExportResult {
+  output_path: string;
+  artifact_kind: "unity_dll" | "unity_source_zip" | "ue4ss_zip";
+  plugin_guid: string;
+  assembly_name: string;
+  feature_count: number;
+  has_imgui_menu: boolean;
+  embedded_asset_count: number;
+  notes: string[];
+}
+
 export interface LoaderProgressEvent {
   stage: string;
   current: number;
@@ -582,6 +593,16 @@ const tauriApi = {
   exportTrainerNmod: (trainerId: string, outputPath: string | null = null) =>
     invoke<string | null>("export_trainer_nmod", {
       trainerId,
+      outputPath,
+    }),
+  exportStandaloneMod: (
+    trainerId: string,
+    gameInstallDir: string | null = null,
+    outputPath: string | null = null,
+  ) =>
+    invoke<StandaloneExportResult | null>("export_standalone_mod", {
+      trainerId,
+      gameInstallDir,
       outputPath,
     }),
   onGlobalHotkey: async (

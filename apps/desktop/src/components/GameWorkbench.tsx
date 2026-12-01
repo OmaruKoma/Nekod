@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Cpu,
   Download,
   FolderOpen,
   Globe,
@@ -125,6 +126,7 @@ interface GameWorkbenchProps {
   onUninstallTrainer: (trainer: TrainerDetailView) => void;
   onSetConfirmDeleteTrainerId: (id: string | null) => void;
   onExportNmod: (trainer: TrainerDetailView) => void;
+  onExportStandalone: (trainer: TrainerDetailView) => void;
   onApplyFeature: (feature: TrainerFeature) => void;
   onFeatureInputChange: (trainerId: string, featureId: string, val: string) => void;
   onHotkeyChange: (trainerId: string, featureId: string, hk: string) => void;
@@ -211,6 +213,7 @@ export function GameWorkbench({
   onUninstallTrainer,
   onSetConfirmDeleteTrainerId,
   onExportNmod,
+  onExportStandalone,
   onApplyFeature,
   onFeatureInputChange,
   onHotkeyChange,
@@ -1208,6 +1211,27 @@ export function GameWorkbench({
                         : m.workbench.exportNmod}
                     </span>
                   </button>
+
+                  {(gameEnv?.engine === "unity_mono" ||
+                    gameEnv?.engine === "unity_il2cpp" ||
+                    gameEnv?.engine === "unreal_engine") && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={busyAction === "export-standalone"}
+                      onClick={() => onExportStandalone(selectedTrainer)}
+                      title={m.workbench.exportStandaloneTitle}
+                    >
+                      <Cpu size={13} strokeWidth={1.5} />
+                      <span>
+                        {busyAction === "export-standalone"
+                          ? m.workbench.exportingStandalone
+                          : gameEnv?.engine === "unreal_engine"
+                            ? m.workbench.exportStandaloneMod
+                            : m.workbench.exportStandaloneDll}
+                      </span>
+                    </button>
+                  )}
 
                   {confirmDeleteTrainerId === selectedTrainer.trainer_id ? (
                     <>

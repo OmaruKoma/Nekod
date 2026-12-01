@@ -3545,26 +3545,29 @@ end
 -- ---------------------------------------------------------------------------
 -- Start dual transport: single-threaded GameThread tick pump (zero LoopAsync races)
 -- ---------------------------------------------------------------------------
+local STANDALONE_MODE = (_G.NEKOD_STANDALONE_MODE == true)
 local bound_server = nil
 local bound_port = nil
 
-if socket_ok and socket then
-    for offset = 0, PORT_SCAN_SPAN do
-        local candidate = PREFERRED_PORT + offset
-        local ok_bind, srv = pcall(socket.bind, "127.0.0.1", candidate)
-        if ok_bind and srv then
-            bound_server = srv
-            bound_port = candidate
-            break
+if not STANDALONE_MODE then
+    if socket_ok and socket then
+        for offset = 0, PORT_SCAN_SPAN do
+            local candidate = PREFERRED_PORT + offset
+            local ok_bind, srv = pcall(socket.bind, "127.0.0.1", candidate)
+            if ok_bind and srv then
+                bound_server = srv
+                bound_port = candidate
+                break
+            end
         end
     end
-end
 
-if bound_server then
-    bound_server:settimeout(0)
-    publish_discovery("tcp", bound_port)
-else
-    publish_discovery("file_ipc", nil)
+    if bound_server then
+        bound_server:settimeout(0)
+        publish_discovery("tcp", bound_port)
+    else
+        publish_discovery("file_ipc", nil)
+    end
 end
 
 local IN_MASTER_TICK = false
@@ -3621,7 +3624,7 @@ local function master_game_thread_tick()
     IN_MASTER_TICK = true
 
     local now = os.clock()
-    if (now - LAST_IPC_POLL) >= 0.035 then
+    if not STANDALONE_MODE and (now - LAST_IPC_POLL) >= 0.035 then
         LAST_IPC_POLL = now
         pcall(poll_ipc_on_game_thread)
     end
@@ -3684,7 +3687,17 @@ if TICK_DRIVER == "none" and LoopAsync ~= nil then
     end)
 end
 
-if bound_server then
+if STANDALONE_MODE then
+    local ok_sa, sa = pcall(require, "nekod_standalone_mod")
+    if ok_sa and type(sa) == "table" and type(sa.init) == "function" then
+        local ok_init, init_err = pcall(sa.init, dispatch_on_game_thread)
+        if not ok_init then
+            print("[NekodUE4SS] Standalone mod init error: " .. tostring(init_err))
+        end
+    else
+        print("[NekodUE4SS] Standalone mode active, but nekod_standalone_mod module failed to load: " .. tostring(sa))
+    end
+elseif bound_server then
     print(string.format("[NekodUE4SS] v%s TCP bridge listening on 127.0.0.1:%d (driver=%s, discovery=%s)",
         BRIDGE_VERSION, bound_port, TICK_DRIVER, DISCOVERY_ACTIVE_PATH))
 else

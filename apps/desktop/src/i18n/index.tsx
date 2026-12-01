@@ -153,6 +153,10 @@ export interface TranslationMessages {
     exportNmodTitle: string;
     exportingNmod: string;
     exportNmod: string;
+    exportStandaloneDll: string;
+    exportStandaloneMod: string;
+    exportStandaloneTitle: string;
+    exportingStandalone: string;
     deletingMod: string;
     confirmDeleteMod: string;
     cannotDeleteWhileInjected: string;
@@ -441,6 +445,9 @@ export interface TranslationMessages {
     trainerUninstalled: (name: string) => string;
     nmodExportedStatus: (path: string) => string;
     nmodExportedToast: string;
+    standaloneDllExportedStatus: (path: string, hasMenu: boolean) => string;
+    standaloneZipExportedStatus: (path: string, note: string) => string;
+    standaloneExportedToast: (kind: string) => string;
     localTrainerIngested: string;
     gameManifestRegistered: (gid: string) => string;
     ctImportedToast: (count: number) => string;
@@ -592,6 +599,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       exportNmodTitle: "将该模组打包导出为单文件 .nmod 压缩包",
       exportingNmod: "导出中...",
       exportNmod: "导出 .nmod",
+      exportStandaloneDll: "导出独立 DLL",
+      exportStandaloneMod: "导出独立 Mod",
+      exportStandaloneTitle: "一键编译导出脱离 Nekod 运行的单文件 BepInEx DLL（或 RE-UE4SS 独立包）",
+      exportingStandalone: "编译导出中...",
       deletingMod: "删除中...",
       confirmDeleteMod: "确认删除",
       cannotDeleteWhileInjected: "请先解除注入后再删除模组",
@@ -898,6 +909,16 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       trainerUninstalled: (n) => `已删除模组「${n}」（权限授权已撤销）。`,
       nmodExportedStatus: (p) => `已导出 .nmod 模组包至：${p}`,
       nmodExportedToast: "已完成 .nmod 单文件归档打包",
+      standaloneDllExportedStatus: (p, hasMenu) =>
+        hasMenu
+          ? `已编译单文件独立 BepInEx DLL（按 Insert 开启菜单）：${p}`
+          : `已编译单文件独立 BepInEx DLL（通过快捷键与 config 开关）：${p}`,
+      standaloneZipExportedStatus: (p, note) =>
+        note ? `已导出独立 Mod 压缩包：${p}（${note}）` : `已导出独立 Mod 压缩包：${p}`,
+      standaloneExportedToast: (kind) =>
+        kind === "unity_dll"
+          ? "独立 BepInEx DLL 编译导出成功"
+          : "独立 Mod 包导出成功",
       localTrainerIngested: "已完成校验并导入本地模组包。",
       gameManifestRegistered: (gid) => `已注册游戏清单 '${gid}'。`,
       ctImportedToast: (n) => `已转换并导入 ${n} 项 .CT 修改功能`,
@@ -1051,6 +1072,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       exportNmodTitle: "Package and export this mod as a standalone .nmod archive",
       exportingNmod: "Exporting...",
       exportNmod: "Export .nmod",
+      exportStandaloneDll: "Export DLL",
+      exportStandaloneMod: "Export Standalone",
+      exportStandaloneTitle: "Compile and export a self-contained BepInEx DLL (or RE-UE4SS package) that runs without Nekod",
+      exportingStandalone: "Compiling...",
       deletingMod: "Deleting...",
       confirmDeleteMod: "Confirm Delete",
       cannotDeleteWhileInjected: "Uninject this mod before uninstalling",
@@ -1366,6 +1391,16 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       trainerUninstalled: (n) => `Deleted "${n}" (permissions revoked).`,
       nmodExportedStatus: (p) => `Exported .nmod archive to: ${p}`,
       nmodExportedToast: "Exported standalone .nmod archive",
+      standaloneDllExportedStatus: (p, hasMenu) =>
+        hasMenu
+          ? `Compiled standalone BepInEx DLL (press Insert in-game): ${p}`
+          : `Compiled standalone BepInEx DLL (hotkeys & BepInEx config): ${p}`,
+      standaloneZipExportedStatus: (p, note) =>
+        note ? `Exported standalone package: ${p} (${note})` : `Exported standalone package: ${p}`,
+      standaloneExportedToast: (kind) =>
+        kind === "unity_dll"
+          ? "Compiled standalone BepInEx DLL"
+          : "Exported standalone mod package",
       localTrainerIngested: "Verified and imported local mod package.",
       gameManifestRegistered: (gid) => `Registered game manifest '${gid}'.`,
       ctImportedToast: (n) => `Converted and imported ${n} .CT features`,
@@ -1516,6 +1551,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       exportNmodTitle: "単一 .nmod アーカイブとして書き出し",
       exportingNmod: "書き出し中...",
       exportNmod: ".nmod 書出",
+      exportStandaloneDll: "独立 DLL 書出",
+      exportStandaloneMod: "独立 Mod 書出",
+      exportStandaloneTitle: "Nekod 不要で動作する単体 BepInEx DLL（または RE-UE4SS Mod）としてコンパイル書き出し",
+      exportingStandalone: "ビルド中...",
       deletingMod: "削除中...",
       confirmDeleteMod: "削除確定",
       cannotDeleteWhileInjected: "先に注入を解除してください",
@@ -1827,6 +1866,16 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       trainerUninstalled: (n) => `「${n}」を削除しました（権限も取り消し済み）。`,
       nmodExportedStatus: (p) => `.nmod を書き出しました：${p}`,
       nmodExportedToast: ".nmod 書出完了",
+      standaloneDllExportedStatus: (p, hasMenu) =>
+        hasMenu
+          ? `単体 BepInEx DLL をビルドしました（ゲーム内で Insert キー）：${p}`
+          : `単体 BepInEx DLL をビルドしました（ホットキー/config で制御）：${p}`,
+      standaloneZipExportedStatus: (p, note) =>
+        note ? `独立 Mod パッケージを書出：${p}（${note}）` : `独立 Mod パッケージを書出：${p}`,
+      standaloneExportedToast: (kind) =>
+        kind === "unity_dll"
+          ? "単体 BepInEx DLL 書出完了"
+          : "独立 Mod パッケージ書出完了",
       localTrainerIngested: "ローカルパッケージを検証・導入しました。",
       gameManifestRegistered: (gid) => `ゲームマニフェスト '${gid}' を登録しました。`,
       ctImportedToast: (n) => `.CT から ${n} 機能を変換・導入しました`,

@@ -25,6 +25,7 @@ import type {
   RegistrySyncReport,
   RuntimeDiagnostics,
   SecurityPolicyConfig,
+  StandaloneExportResult,
   TrainerDetailView,
   TrainerPermissionState,
   TrainerUpdateInfo,
@@ -968,6 +969,21 @@ export function createBrowserPreviewApi() {
     exportTrainerNmod: async (trainerId: string): Promise<string | null> => {
       pushLog("info", "export", `Simulated export of ${trainerId}.nmod`);
       return `C:\\Exports\\${trainerId}.nmod`;
+    },
+    exportStandaloneMod: async (
+      trainerId: string,
+    ): Promise<StandaloneExportResult | null> => {
+      pushLog("info", "export", `Simulated standalone DLL export of ${trainerId}`);
+      return {
+        output_path: `C:\\Exports\\Nekod.${trainerId}.dll`,
+        artifact_kind: "unity_dll",
+        plugin_guid: trainerId,
+        assembly_name: `Nekod.${trainerId}`,
+        feature_count: 3,
+        has_imgui_menu: true,
+        embedded_asset_count: 0,
+        notes: ["Preview mode simulated DLL export."],
+      };
     },
     onGlobalHotkey: async (
       _handler: (event: GlobalHotkeyEvent) => void,

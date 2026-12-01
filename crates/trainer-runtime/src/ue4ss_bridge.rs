@@ -809,7 +809,7 @@ fn validate_toggle_target_spec(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_toggle_persist_target(
+pub(crate) fn build_toggle_persist_target(
     object_class: &str,
     property_name: &str,
     enabled_value: &Option<Value>,
@@ -846,7 +846,7 @@ fn build_toggle_persist_target(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_scalar_persist_target(
+pub(crate) fn build_scalar_persist_target(
     object_class: &str,
     property_name: &str,
     val: f64,
@@ -911,7 +911,7 @@ impl Ue4ssBridgeRuntime {
         }
     }
 
-    fn validate_payload(payload: &Ue4ssBridgePayload) -> Result<(), RuntimeError> {
+    pub(crate) fn validate_payload(payload: &Ue4ssBridgePayload) -> Result<(), RuntimeError> {
         if !payload.schema_version.starts_with("1.") {
             return Err(RuntimeError::InvalidPayload(format!(
                 "unsupported ue4ss_bridge_v1 schema_version '{}'",

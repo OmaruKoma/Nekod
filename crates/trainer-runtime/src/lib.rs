@@ -18,6 +18,7 @@ pub mod managed_framework;
 pub mod router;
 pub mod sandbox;
 mod session;
+pub mod standalone_export;
 pub mod ue4ss_bridge;
 pub mod unity_bridge;
 #[cfg(target_os = "windows")]
@@ -53,6 +54,11 @@ pub use managed_framework::{
 pub use router::CompositeRuntimeRouter;
 pub use sandbox::{SandboxBudget, SandboxHostBridge, SandboxedGuestAdapter, SandboxedWasmRuntime};
 pub use session::{check_running_anti_cheat, validate_session_preflight};
+pub use standalone_export::{
+    CompiledUnityDll, GeneratedStandaloneProject, StandaloneExportRequest, StandaloneTargetKind,
+    UnityBuildReadiness, compile_unity_standalone_dll, generate_standalone_project,
+    inspect_unity_standalone_readiness,
+};
 pub use ue4ss_bridge::{
     Ue4ssBridgePayload, Ue4ssBridgeRuntime, Ue4ssDiscovery, Ue4ssFeatureBinding,
     Ue4ssTransportKind, probe_nekod_ue4ss_bridge_readonly, resolve_nekod_ue4ss_discovery,

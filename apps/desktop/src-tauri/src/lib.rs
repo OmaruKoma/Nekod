@@ -36,7 +36,11 @@ use nekod_profile_manager::{CustomGamePathRecord, GameProfile};
 use nekod_registry_client::{RegistrySource, RegistrySourceState, RegistrySyncReport};
 use nekod_runtime_api::{FeatureCommand, ProcessIdentity, RuntimeDiagnostics, RuntimeSessionId};
 use nekod_trainer_manager::{CompatibilityRecord, sha256_hex};
-use nekod_trainer_runtime::{CompositeRuntimeRouter, DeploymentLedger, DeploymentState};
+use nekod_trainer_runtime::{
+    CompositeRuntimeRouter, DeploymentLedger, DeploymentState, GeneratedStandaloneProject,
+    StandaloneExportRequest, StandaloneTargetKind, compile_unity_standalone_dll,
+    generate_standalone_project, inspect_unity_standalone_readiness,
+};
 use nekod_validator::ct_importer::{
     CtImportOptions, SkippedCtEntry, convert_ct_xml_with_diagnostics,
 };
@@ -2757,6 +2761,303 @@ async fn export_trainer_nmod(
     .map_err(map_err)?
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct StandaloneExportResult {
+    output_path: String,
+    artifact_kind: String,
+    plugin_guid: String,
+    assembly_name: String,
+    feature_count: usize,
+    has_imgui_menu: bool,
+    embedded_asset_count: usize,
+    notes: Vec<String>,
+}
+
+fn write_project_files_to_zip(files: &[(String, Vec<u8>)], dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(map_err)?;
+    }
+    let out_file = fs::File::create(dest).map_err(map_err)?;
+    let mut zw = zip::ZipWriter::new(out_file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (rel, bytes) in files {
+        validate_relative_path(rel).map_err(map_err)?;
+        let normalized = rel.replace('\\', "/");
+        zw.start_file(&normalized, opts).map_err(map_err)?;
+        zw.write_all(bytes).map_err(map_err)?;
+    }
+    zw.finish().map_err(map_err)?;
+    Ok(())
+}
+
+fn extract_cached_bepinex_mono_core(data_dir: &Path) -> Option<PathBuf> {
+    let zip_path = data_dir
+        .join("cache")
+        .join("loaders")
+        .join("BepInEx_win_x64_5.4.23.5.zip");
+    if !zip_path.is_file() {
+        return None;
+    }
+    let file = fs::File::open(&zip_path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_core = std::env::temp_dir().join(format!(
+        "nekod_mono_core_ref_{}_{}",
+        std::process::id(),
+        nanos
+    ));
+    fs::create_dir_all(&temp_core).ok()?;
+
+    let mut extracted = 0usize;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).ok()?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().ok()?.replace('\\', "/");
+        let lower = name.to_ascii_lowercase();
+        if !lower.starts_with("bepinex/core/") || !lower.ends_with(".dll") {
+            continue;
+        }
+        let Some(fname) = Path::new(&name).file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let mut buf = Vec::new();
+        if entry.read_to_end(&mut buf).is_ok() && fs::write(temp_core.join(fname), buf).is_ok() {
+            extracted += 1;
+        }
+    }
+
+    if extracted > 0
+        && temp_core.join("BepInEx.dll").is_file()
+        && temp_core.join("0Harmony.dll").is_file()
+    {
+        Some(temp_core)
+    } else {
+        let _ = fs::remove_dir_all(&temp_core);
+        None
+    }
+}
+
+#[tauri::command]
+async fn export_standalone_mod(
+    state: State<'_, AppState>,
+    trainer_id: String,
+    game_install_dir: Option<String>,
+    output_path: Option<String>,
+) -> Result<Option<StandaloneExportResult>, String> {
+    let core = Arc::clone(&state.core);
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let installed = core
+            .list_all_installed_trainers()
+            .map_err(map_err)?
+            .into_iter()
+            .find(|t| t.manifest.id == trainer_id)
+            .ok_or_else(|| format!("未找到已安装的模组 '{trainer_id}'"))?;
+
+        let game_dir_path = game_install_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let profile_hotkeys = core
+            .load_profile(&installed.manifest.target_game.game_id, &installed.manifest.id)
+            .ok()
+            .flatten()
+            .map(|p| p.hotkeys)
+            .unwrap_or_default();
+
+        let temp_mono_core = if installed.manifest.runtime.kind == RuntimeKind::UnityBridgeV1 {
+            extract_cached_bepinex_mono_core(&data_dir)
+        } else {
+            None
+        };
+
+        let export_outcome = (|| -> Result<Option<StandaloneExportResult>, String> {
+            let project: GeneratedStandaloneProject =
+                generate_standalone_project(&StandaloneExportRequest {
+                    package_dir: PathBuf::from(&installed.package_dir),
+                    manifest: installed.manifest.clone(),
+                    game_install_dir: game_dir_path.clone(),
+                    fallback_bepinex_core_dir: temp_mono_core.clone(),
+                    profile_hotkeys,
+                })
+                .map_err(map_err)?;
+
+            let readiness = inspect_unity_standalone_readiness(
+                project.target_kind,
+                game_dir_path.as_deref(),
+                temp_mono_core.as_deref(),
+            );
+            let will_compile_dll = project.target_kind != StandaloneTargetKind::UnrealUe4ss
+                && readiness.can_compile;
+
+            let (default_name, filter_label, filter_ext, dialog_title) =
+                match project.target_kind {
+                    StandaloneTargetKind::UnrealUe4ss => (
+                        format!("{}-ue4ss-standalone.zip", project.ue4ss_mod_folder),
+                        "RE-UE4SS Standalone Mod (.zip)",
+                        "zip",
+                        "导出独立 RE-UE4SS Mod (.zip)",
+                    ),
+                    StandaloneTargetKind::UnityMono | StandaloneTargetKind::UnityIl2cpp => {
+                        if will_compile_dll {
+                            (
+                                format!("{}.dll", project.assembly_name),
+                                "BepInEx Standalone Plugin (.dll)",
+                                "dll",
+                                "导出独立 BepInEx 插件 (.dll)",
+                            )
+                        } else {
+                            (
+                                format!("{}-standalone-src.zip", project.assembly_name),
+                                "Standalone Mod Source Project (.zip)",
+                                "zip",
+                                "导出独立插件源码包 (.zip)",
+                            )
+                        }
+                    }
+                };
+
+            let resolved_dest = if let Some(raw) = output_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                PathBuf::from(raw)
+            } else {
+                #[cfg(target_os = "windows")]
+                {
+                    let picked = rfd::FileDialog::new()
+                        .set_title(dialog_title)
+                        .set_file_name(&default_name)
+                        .add_filter(filter_label, &[filter_ext])
+                        .save_file();
+                    let Some(path) = picked else {
+                        return Ok(None);
+                    };
+                    path
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let mut cmd = Command::new("zenity");
+                    cmd.args([
+                        "--file-selection",
+                        "--save",
+                        "--confirm-overwrite",
+                        &format!("--filename={default_name}"),
+                        &format!("--title={dialog_title}"),
+                    ]);
+                    match cmd.output() {
+                        Ok(out) if out.status.success() => {
+                            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                            if s.is_empty() {
+                                return Ok(None);
+                            }
+                            PathBuf::from(s)
+                        }
+                        _ => return Ok(None),
+                    }
+                }
+            };
+
+            match project.target_kind {
+                StandaloneTargetKind::UnrealUe4ss => {
+                    write_project_files_to_zip(&project.files, &resolved_dest)?;
+                    Ok(Some(StandaloneExportResult {
+                        output_path: display_clean_path(&resolved_dest),
+                        artifact_kind: "ue4ss_zip".to_owned(),
+                        plugin_guid: project.plugin_guid,
+                        assembly_name: project.assembly_name,
+                        feature_count: project.feature_count,
+                        has_imgui_menu: false,
+                        embedded_asset_count: 0,
+                        notes: vec![format!(
+                            "解压到 <游戏>/<项目>/Binaries/Win64/ue4ss/Mods/{}/ 即可独立生效（含已绑定热键与汉化）。",
+                            project.ue4ss_mod_folder
+                        )],
+                    }))
+                }
+                StandaloneTargetKind::UnityMono | StandaloneTargetKind::UnityIl2cpp => {
+                    let wants_dll = resolved_dest
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+                    if will_compile_dll && wants_dll {
+                        let gdir = game_dir_path.as_deref().ok_or_else(|| {
+                            "编译独立 .dll 需要提供游戏安装目录".to_owned()
+                        })?;
+                        let compiled = compile_unity_standalone_dll(
+                            &project,
+                            gdir,
+                            temp_mono_core.as_deref(),
+                        )
+                        .map_err(map_err)?;
+                        if let Some(parent) = resolved_dest.parent()
+                            && !parent.as_os_str().is_empty()
+                        {
+                            fs::create_dir_all(parent).map_err(map_err)?;
+                        }
+                        fs::write(&resolved_dest, &compiled.dll_bytes).map_err(map_err)?;
+                        let mut notes = vec![format!(
+                            "已使用 .NET SDK {} 编译为单文件独立插件（内嵌 {} 项资产）。",
+                            compiled.dotnet_version, project.embedded_asset_count
+                        )];
+                        notes.push(if compiled.has_imgui_menu {
+                            "放入 <游戏>/BepInEx/plugins/ 启动游戏，按 Insert 可打开游戏内菜单。".to_owned()
+                        } else {
+                            "放入 <游戏>/BepInEx/plugins/ 启动游戏，可通过快捷键或 BepInEx/config/*.cfg 开关。".to_owned()
+                        });
+                        Ok(Some(StandaloneExportResult {
+                            output_path: display_clean_path(&resolved_dest),
+                            artifact_kind: "unity_dll".to_owned(),
+                            plugin_guid: project.plugin_guid,
+                            assembly_name: project.assembly_name,
+                            feature_count: project.feature_count,
+                            has_imgui_menu: compiled.has_imgui_menu,
+                            embedded_asset_count: project.embedded_asset_count,
+                            notes,
+                        }))
+                    } else if wants_dll && !readiness.can_compile {
+                        Err(format!(
+                            "当前环境无法直接编译为 .dll（可改存为 .zip 源码包）：{}",
+                            readiness.missing_reasons.join("; ")
+                        ))
+                    } else {
+                        write_project_files_to_zip(&project.files, &resolved_dest)?;
+                        let mut notes = readiness.missing_reasons;
+                        notes.push("已导出可离线构建的独立 C# 工程包，解压后运行 build.ps1 -UnityGameDir <游戏目录> 即可生成单文件 .dll。".to_owned());
+                        Ok(Some(StandaloneExportResult {
+                            output_path: display_clean_path(&resolved_dest),
+                            artifact_kind: "unity_source_zip".to_owned(),
+                            plugin_guid: project.plugin_guid,
+                            assembly_name: project.assembly_name,
+                            feature_count: project.feature_count,
+                            has_imgui_menu: project.has_imgui_reference,
+                            embedded_asset_count: project.embedded_asset_count,
+                            notes,
+                        }))
+                    }
+                }
+            }
+        })();
+
+        if let Some(tmp) = temp_mono_core {
+            let _ = fs::remove_dir_all(&tmp);
+        }
+        export_outcome
+    })
+    .await
+    .map_err(map_err)?
+}
+
 fn seed_official_registry_source_once(core: &NekodAppService, data_dir: &Path) {
     let marker = data_dir.join(".official_registry_seeded_v1");
     if marker.exists() {
@@ -2863,6 +3164,7 @@ pub fn desktop_invoke_handler<R: tauri::Runtime>()
         get_app_version,
         set_minimize_to_tray,
         export_trainer_nmod,
+        export_standalone_mod,
     ]
 }
 

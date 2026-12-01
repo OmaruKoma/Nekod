@@ -386,6 +386,7 @@ namespace Nekod.UnityBridge
         private readonly Action<string> _log;
         private readonly string _unityVersion;
         private readonly int _pid;
+        private readonly string _harmonyId;
 
         private TcpListener _listener;
         private Thread _acceptThread;
@@ -418,15 +419,45 @@ namespace Nekod.UnityBridge
             "bepinex_mono";
 #endif
 
-        public BridgeServer(int preferredPort, string configuredToken, Action<string> log)
+        public BridgeServer(int preferredPort, string configuredToken, Action<string> log, string harmonyId = null)
         {
             _log = log ?? (_ => { });
             _unityVersion = Application.unityVersion ?? "";
             _pid = Process.GetCurrentProcess().Id;
+            _harmonyId = !string.IsNullOrWhiteSpace(harmonyId)
+                ? harmonyId.Trim()
+                : "org.nekod.unitybridge." + _pid;
             Port = preferredPort > 0 ? preferredPort : 19540;
             AuthToken = !string.IsNullOrWhiteSpace(configuredToken) && configuredToken.Trim().Length >= 16
                 ? configuredToken.Trim()
                 : GenerateRandomToken();
+        }
+
+        public void StartStandalone()
+        {
+            if (_running) return;
+            _running = true;
+            lock (_hookDispatchLock)
+            {
+                _activeHookServer = this;
+            }
+            _log($"[NekodUnityStandalone] Initialized standalone engine (flavor={Flavor}, harmony={_harmonyId})");
+        }
+
+        public string ExecuteDirect(string op, Dictionary<string, object> p)
+        {
+            if (string.IsNullOrWhiteSpace(op))
+            {
+                return ErrorJson("missing op");
+            }
+            try
+            {
+                return ProcessRequestOnMainThread(op.Trim(), p ?? new Dictionary<string, object>());
+            }
+            catch (Exception ex)
+            {
+                return ErrorJson("internal bridge error: " + ex.Message);
+            }
         }
 
         public void Start()
@@ -2368,13 +2399,26 @@ namespace Nekod.UnityBridge
             List<string> materialPrefixes = GetStringList(p, "material_name_prefixes", "material_name_prefix");
             string texturePath = GetString(p, "texture_path");
             string shaderName = GetString(p, "shader_name");
+            string textureResource = GetString(p, "texture_resource");
             if (materialPrefixes.Count == 0)
                 return ErrorJson("replace_texture_material requires material_name_prefix or material_name_prefixes");
-            if (!TryValidateSafeTexturePath(texturePath, out string safeTexturePath, out string pathErr))
-                return ErrorJson(pathErr);
+            Texture2D tex;
+            string textureLabel;
+            if (!string.IsNullOrEmpty(textureResource))
+            {
+                tex = LoadTextureFromResource(textureResource);
+                if (tex == null) return ErrorJson("failed to load embedded texture resource: " + textureResource);
+                textureLabel = "resource:" + textureResource;
+            }
+            else
+            {
+                if (!TryValidateSafeTexturePath(texturePath, out string safeTexturePath, out string pathErr))
+                    return ErrorJson(pathErr);
 
-            Texture2D tex = LoadTextureFromFile(safeTexturePath);
-            if (tex == null) return ErrorJson("failed to load texture: " + safeTexturePath);
+                tex = LoadTextureFromFile(safeTexturePath);
+                if (tex == null) return ErrorJson("failed to load texture: " + safeTexturePath);
+                textureLabel = safeTexturePath;
+            }
 
             Type skinnedType = ResolveType("UnityEngine.SkinnedMeshRenderer");
             Type meshType = ResolveType("UnityEngine.Renderer");
@@ -2519,7 +2563,7 @@ namespace Nekod.UnityBridge
                 { "id", id },
                 { "scanned", scanned },
                 { "replaced", replaced },
-                { "texture", safeTexturePath }
+                { "texture", textureLabel }
             });
         }
 
@@ -2568,12 +2612,45 @@ namespace Nekod.UnityBridge
             });
         }
 
+        private static Texture2D LoadTextureFromResource(string resourceName)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(resourceName)) return null;
+                using (Stream stream = typeof(BridgeServer).Assembly.GetManifestResourceStream(resourceName))
+                {
+                    if (stream == null) return null;
+                    using (var ms = new MemoryStream())
+                    {
+                        stream.CopyTo(ms);
+                        return LoadTextureFromBytes(ms.ToArray());
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static Texture2D LoadTextureFromFile(string path)
         {
             try
             {
                 if (!File.Exists(path)) return null;
-                byte[] bytes = File.ReadAllBytes(path);
+                return LoadTextureFromBytes(File.ReadAllBytes(path));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Texture2D LoadTextureFromBytes(byte[] bytes)
+        {
+            try
+            {
+                if (bytes == null || bytes.Length == 0) return null;
                 Type texType = ResolveTypeStatic("UnityEngine.Texture2D");
                 if (texType == null) return null;
                 var tex = (Texture2D)Activator.CreateInstance(texType, new object[] { 2, 2 });
@@ -2815,7 +2892,7 @@ namespace Nekod.UnityBridge
             lock (_hookDispatchLock)
             {
                 if (_harmony == null)
-                    _harmony = new Harmony("org.nekod.unitybridge." + _pid);
+                    _harmony = new Harmony(_harmonyId);
                 harmonyInstance = _harmony;
                 _activeHookServer = this;
 

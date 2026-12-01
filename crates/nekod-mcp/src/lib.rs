@@ -100,6 +100,12 @@ pub const PLANNED_MCP_TOOLS: &[McpToolSpec] = &[
         requires_explicit_authorization: true,
     },
     McpToolSpec {
+        name: "export_standalone_mod",
+        group: McpToolGroup::TrainerDevelopment,
+        read_only: false,
+        requires_explicit_authorization: true,
+    },
+    McpToolSpec {
         name: "analyze_ct_file",
         group: McpToolGroup::TrainerDevelopment,
         read_only: true,
@@ -247,7 +253,7 @@ mod tests {
         let list_val: Value = serde_json::from_str(&list_reply).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), PLANNED_MCP_TOOLS.len());
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 25);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -622,6 +628,31 @@ mod tests {
         assert!(names.contains(&"mod-manifest.json".to_owned()));
         assert!(names.contains(&"game-manifest.json".to_owned()));
         assert!(names.contains(&entrypoint_rel.to_owned()));
+
+        let unauth_sa = server
+            .dispatch_tool(
+                "export_standalone_mod",
+                &json!({ "package_dir": nmod_dir.to_string_lossy() }),
+            )
+            .unwrap_err();
+        assert!(matches!(unauth_sa, McpError::AuthorizationRequired(_)));
+
+        let sa_zip = root.join("exported-mcp-standalone.zip");
+        let sa_out = server
+            .dispatch_tool(
+                "export_standalone_mod",
+                &json!({
+                    "authorize_write": true,
+                    "package_dir": nmod_dir.to_string_lossy(),
+                    "output_path": sa_zip.to_string_lossy(),
+                    "source_only": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(sa_out["exported"], true);
+        assert_eq!(sa_out["artifact_kind"], "unity_source_zip");
+        assert_eq!(sa_out["feature_count"], 2);
+        assert!(sa_zip.is_file());
 
         let _ = fs::remove_dir_all(&root);
     }
