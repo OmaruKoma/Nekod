@@ -46,12 +46,14 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::unity_metadata::{
-    discover_unity_assemblies, inspect_type_in_assembly, list_types_in_assembly,
+    UnityTypeListOptions, discover_unity_assemblies, inspect_type_in_assembly,
+    list_types_in_assembly_with_options,
 };
 use crate::{McpToolGroup, McpToolSpec, PLANNED_MCP_TOOLS};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const MAX_CT_ANALYSIS_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_GAME_LOG_READ_BYTES: u64 = 2 * 1024 * 1024;
 const DISALLOWED_PACK_EXTENSIONS: &[&str] = &[".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi"];
 
 #[derive(Debug, Error)]
@@ -309,6 +311,7 @@ impl NekodMcpServer {
             "probe_ue4ss_bridge" => self.tool_probe_ue4ss_bridge(args),
             "inspect_trainer_state" => self.tool_inspect_trainer_state(args),
             "get_execution_logs" => self.tool_get_execution_logs(args),
+            "read_game_logs" => self.tool_read_game_logs(args),
             _ => Err(McpError::UnknownTool(name.to_owned())),
         }
     }
@@ -355,6 +358,13 @@ impl NekodMcpServer {
         if let Some(install_dir) = opt_str(args, "install_dir") {
             let game_id = opt_str(args, "game_id");
             let env_profile = self.core.inspect_installed_game_environment(install_dir);
+            let detected_exe = if env_profile.dir_exists {
+                detect_primary_executable(Path::new(install_dir))
+            } else {
+                None
+            };
+            let exe_exists = detected_exe.as_ref().is_some_and(|p| p.is_file());
+            let exe_path = detected_exe.map(|p| p.display().to_string());
             let manifests = self
                 .core
                 .list_game_manifests()
@@ -370,8 +380,8 @@ impl NekodMcpServer {
                 "host_platform": platform,
                 "install_dir": install_dir,
                 "install_dir_exists": env_profile.dir_exists,
-                "executable_path": Value::Null,
-                "executable_exists": false,
+                "executable_path": exe_path,
+                "executable_exists": exe_exists,
                 "store_build_id": Value::Null,
                 "compatibility_policy": compat,
                 "engine_environment": env_profile
@@ -426,43 +436,66 @@ impl NekodMcpServer {
     }
 
     fn tool_recommend_runtime_adapter(&self, args: &Value) -> Result<Value, McpError> {
-        let game_id = req_str(args, "game_id")?;
-        if let Some(gm) = self
-            .core
-            .list_game_manifests()
-            .map_err(|e| McpError::Execution(e.to_string()))?
-            .into_iter()
-            .find(|g| g.id == game_id)
+        let game_id = opt_str(args, "game_id");
+        if let Some(gid) = game_id
+            && let Some(gm) = self
+                .core
+                .list_game_manifests()
+                .map_err(|e| McpError::Execution(e.to_string()))?
+                .into_iter()
+                .find(|g| g.id == gid)
             && gm.compatibility_policy.trainer_policy == TrainerPolicy::ProhibitedOnlineCompetitive
         {
             return Err(McpError::PolicyRefusal(format!(
-                "refusing runtime adapter recommendation for prohibited competitive game '{game_id}'"
+                "refusing runtime adapter recommendation for prohibited competitive game '{gid}'"
             )));
         }
 
-        let install_dir = if let Some(dir) = args.get("install_dir").and_then(Value::as_str) {
+        let install_dir = if let Some(dir) = opt_str(args, "install_dir") {
             dir.to_owned()
-        } else {
+        } else if let Some(gid) = game_id {
             let games = self
                 .core
                 .list_library_games()
                 .map_err(|e| McpError::Execution(e.to_string()))?;
             games
                 .into_iter()
-                .find(|g| g.game.matched_game_id.as_deref() == Some(game_id))
+                .find(|g| g.game.matched_game_id.as_deref() == Some(gid))
                 .map(|g| g.game.install_dir)
                 .ok_or_else(|| {
                     McpError::Execution(format!(
-                        "provide 'install_dir' or register/detect game '{game_id}' first"
+                        "provide 'install_dir' or register/detect game '{gid}' first"
                     ))
                 })?
+        } else {
+            return Err(McpError::InvalidParams(
+                "provide at least one of 'install_dir' or 'game_id'".to_owned(),
+            ));
         };
 
         let env = self.core.inspect_installed_game_environment(&install_dir);
-        let compat_records = self
-            .core
-            .query_compatibility_matrix(game_id, None, None)
-            .map_err(|e| McpError::Execution(e.to_string()))?;
+        if !env.anti_cheat_files_present.is_empty() {
+            return Err(McpError::PolicyRefusal(format!(
+                "refusing runtime adapter recommendation: anti-cheat markers present ({:?})",
+                env.anti_cheat_files_present
+            )));
+        }
+
+        let detected_exe = if env.dir_exists {
+            detect_primary_executable(Path::new(&install_dir))
+        } else {
+            None
+        };
+        let exe_exists = detected_exe.as_ref().is_some_and(|p| p.is_file());
+        let exe_path = detected_exe.map(|p| p.display().to_string());
+
+        let compat_records = if let Some(gid) = game_id {
+            self.core
+                .query_compatibility_matrix(gid, None, None)
+                .map_err(|e| McpError::Execution(e.to_string()))?
+        } else {
+            Vec::new()
+        };
         let primary_adapter = env
             .recommended_adapters
             .first()
@@ -471,6 +504,9 @@ impl NekodMcpServer {
 
         Ok(json!({
             "game_id": game_id,
+            "install_dir": install_dir,
+            "executable_path": exe_path,
+            "executable_exists": exe_exists,
             "engine": env.engine,
             "installed_loaders": env.installed_loaders,
             "anti_cheat_files_present": env.anti_cheat_files_present,
@@ -547,17 +583,48 @@ impl NekodMcpServer {
         }
 
         let filter = opt_str(args, "filter");
+        let namespace_filter = opt_str(args, "namespace_filter");
+        let only_global = args
+            .get("only_global")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let exclude_namespaces: Vec<String> = args
+            .get("exclude_namespaces")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let has_any_filter = filter.is_some()
+            || namespace_filter.is_some()
+            || only_global
+            || !exclude_namespaces.is_empty();
+        let include_available_assemblies = args
+            .get("include_available_assemblies")
+            .and_then(Value::as_bool)
+            .unwrap_or(!has_any_filter);
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(60) as usize;
         let include_compiler_generated = args
             .get("include_compiler_generated")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let overview = list_types_in_assembly(
+        let overview = list_types_in_assembly_with_options(
             &dll_path,
             available_assemblies,
-            filter,
-            limit,
-            include_compiler_generated,
+            &UnityTypeListOptions {
+                filter,
+                namespace_filter,
+                exclude_namespaces: &exclude_namespaces,
+                only_global,
+                limit,
+                include_compiler_generated,
+                include_available_assemblies,
+            },
         )
         .map_err(McpError::Execution)?;
         serde_json::to_value(overview).map_err(|e| McpError::Execution(e.to_string()))
@@ -1841,6 +1908,247 @@ impl NekodMcpServer {
             "logs": slice
         }))
     }
+
+    fn tool_read_game_logs(&self, args: &Value) -> Result<Value, McpError> {
+        let install_dir_str = req_str(args, "install_dir")?;
+        let install_dir = Path::new(install_dir_str);
+        if !install_dir.is_dir() {
+            return Err(McpError::InvalidParams(format!(
+                "install_dir '{}' does not exist",
+                install_dir.display()
+            )));
+        }
+
+        let log_kind = opt_str(args, "log_kind")
+            .unwrap_or("auto")
+            .to_ascii_lowercase();
+        if !matches!(log_kind.as_str(), "auto" | "bepinex" | "ue4ss" | "reshade") {
+            return Err(McpError::InvalidParams(format!(
+                "unsupported log_kind '{log_kind}' (expected auto|bepinex|ue4ss|reshade)"
+            )));
+        }
+
+        let tail_lines = args
+            .get("tail_lines")
+            .and_then(Value::as_u64)
+            .unwrap_or(80)
+            .clamp(1, 500) as usize;
+        let filter_lower = opt_str(args, "filter").map(str::to_ascii_lowercase);
+
+        let discovered = discover_game_log_files(install_dir);
+        let discovered_json: Vec<Value> = discovered
+            .iter()
+            .map(|(kind, rel, path)| {
+                let bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                json!({
+                    "kind": kind,
+                    "relative_path": rel,
+                    "path": path.display().to_string(),
+                    "size_bytes": bytes
+                })
+            })
+            .collect();
+
+        let selected = discovered
+            .iter()
+            .find(|(kind, _, _)| log_kind == "auto" || *kind == log_kind.as_str());
+
+        let Some((selected_kind, selected_rel, selected_path)) = selected else {
+            return Ok(json!({
+                "install_dir": install_dir_str,
+                "log_kind": log_kind,
+                "discovered_logs": discovered_json,
+                "selected_log": Value::Null,
+                "total_lines": 0,
+                "returned_lines": 0,
+                "lines": []
+            }));
+        };
+
+        let (content, truncated_head) = read_bounded_log_tail(selected_path)
+            .map_err(|e| McpError::Execution(format!("failed to read log: {e}")))?;
+
+        let filtered: Vec<String> = content
+            .lines()
+            .filter(|line| match &filter_lower {
+                Some(needle) => line.to_ascii_lowercase().contains(needle),
+                None => true,
+            })
+            .map(str::to_owned)
+            .collect();
+        let total_lines = filtered.len();
+        let start = total_lines.saturating_sub(tail_lines);
+        let lines = &filtered[start..];
+
+        Ok(json!({
+            "install_dir": install_dir_str,
+            "log_kind": selected_kind,
+            "discovered_logs": discovered_json,
+            "selected_log": {
+                "kind": selected_kind,
+                "relative_path": selected_rel,
+                "path": selected_path.display().to_string(),
+                "truncated_head": truncated_head
+            },
+            "total_lines": total_lines,
+            "returned_lines": lines.len(),
+            "lines": lines
+        }))
+    }
+}
+
+fn detect_primary_executable(install_dir: &Path) -> Option<PathBuf> {
+    if !install_dir.is_dir() {
+        return None;
+    }
+
+    // 1. Unity convention: <Name>_Data/ alongside <Name>.exe
+    if let Ok(entries) = fs::read_dir(install_dir) {
+        let mut unity_candidates: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let p = entry.path();
+                if !p.is_dir() {
+                    return None;
+                }
+                let dir_name = p.file_name()?.to_str()?;
+                let prefix = dir_name.strip_suffix("_Data")?;
+                let exe = install_dir.join(format!("{prefix}.exe"));
+                exe.is_file().then_some(exe)
+            })
+            .collect();
+        unity_candidates.sort();
+        if let Some(first) = unity_candidates.into_iter().next() {
+            return Some(first);
+        }
+    }
+
+    // 2. Unreal convention: <Project>/Binaries/Win64/*-Win64-Shipping.exe
+    if let Ok(entries) = fs::read_dir(install_dir) {
+        let mut ue_candidates: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let win64 = entry.path().join("Binaries").join("Win64");
+            if let Ok(bin_entries) = fs::read_dir(&win64) {
+                for bin in bin_entries.flatten() {
+                    let bp = bin.path();
+                    if bp.is_file()
+                        && bp.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                            let low = n.to_ascii_lowercase();
+                            low.ends_with("-win64-shipping.exe")
+                        })
+                    {
+                        ue_candidates.push(bp);
+                    }
+                }
+            }
+        }
+        ue_candidates.sort();
+        if let Some(first) = ue_candidates.into_iter().next() {
+            return Some(first);
+        }
+    }
+
+    // 3. Fallback: largest non-helper top-level .exe
+    const IGNORED_PREFIXES: &[&str] = &[
+        "unitycrashhandler",
+        "crashreportclient",
+        "unins",
+        "ue4prereqsetup",
+        "unrealcefsubprocess",
+        "vc_redist",
+        "dxsetup",
+    ];
+    let mut top_exes: Vec<(u64, PathBuf)> = fs::read_dir(install_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let p = entry.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = p.file_name()?.to_str()?;
+            let low = name.to_ascii_lowercase();
+            if !low.ends_with(".exe") {
+                return None;
+            }
+            if IGNORED_PREFIXES.iter().any(|pref| low.starts_with(pref)) {
+                return None;
+            }
+            let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            Some((size, p))
+        })
+        .collect();
+    top_exes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    top_exes.into_iter().next().map(|(_, p)| p)
+}
+
+fn discover_game_log_files(install_dir: &Path) -> Vec<(&'static str, String, PathBuf)> {
+    let Ok(canon_root) = fs::canonicalize(install_dir) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
+        ("bepinex", install_dir.join("BepInEx").join("LogOutput.log")),
+        ("ue4ss", install_dir.join("ue4ss").join("UE4SS.log")),
+        ("ue4ss", install_dir.join("UE4SS.log")),
+    ];
+
+    if let Ok(entries) = fs::read_dir(install_dir) {
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        subdirs.sort();
+        for sub in subdirs {
+            let win64 = sub.join("Binaries").join("Win64");
+            if win64.is_dir() {
+                candidates.push(("ue4ss", win64.join("ue4ss").join("UE4SS.log")));
+                candidates.push(("ue4ss", win64.join("UE4SS.log")));
+            }
+        }
+    }
+
+    candidates.push(("reshade", install_dir.join("ReShade.log")));
+    candidates.push(("reshade", install_dir.join("dlss5-feed.log")));
+
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (kind, path) in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(canon) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canon.starts_with(&canon_root) || !seen.insert(canon.clone()) {
+            continue;
+        }
+        let rel = canon
+            .strip_prefix(&canon_root)
+            .unwrap_or(&canon)
+            .to_string_lossy()
+            .replace('\\', "/");
+        found.push((kind, rel, path));
+    }
+    found
+}
+
+fn read_bounded_log_tail(path: &Path) -> std::io::Result<(String, bool)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let truncated = len > MAX_GAME_LOG_READ_BYTES;
+    if truncated {
+        file.seek(SeekFrom::End(-(MAX_GAME_LOG_READ_BYTES as i64)))?;
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if truncated && let Some(pos) = text.find('\n') {
+        text.drain(..=pos);
+    }
+    Ok((text, truncated))
 }
 
 fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -2124,6 +2432,9 @@ fn tool_metadata_json(spec: &McpToolSpec) -> Value {
         "get_execution_logs" => {
             "Retrieve bounded recent diagnostic & security audit log events (read-only)."
         }
+        "read_game_logs" => {
+            "Read bounded tail lines from BepInEx/LogOutput.log, UE4SS.log, or ReShade.log strictly inside a game install_dir with optional substring filtering (read-only)."
+        }
         _ => "Nekod developer tool.",
     };
 
@@ -2172,7 +2483,6 @@ fn schema_for_tool(name: &str) -> Value {
         }),
         "recommend_runtime_adapter" => json!({
             "type": "object",
-            "required": ["game_id"],
             "properties": {
                 "game_id": { "type": "string" },
                 "install_dir": { "type": "string" }
@@ -2185,6 +2495,13 @@ fn schema_for_tool(name: &str) -> Value {
                 "assembly_path": { "type": "string" },
                 "assembly_name": { "type": "string" },
                 "filter": { "type": "string" },
+                "namespace_filter": { "type": "string" },
+                "exclude_namespaces": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "only_global": { "type": "boolean" },
+                "include_available_assemblies": { "type": "boolean" },
                 "type_name": { "type": "string" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
                 "include_compiler_generated": { "type": "boolean" }
@@ -2339,6 +2656,16 @@ fn schema_for_tool(name: &str) -> Value {
                 "manifest_url": { "type": "string" },
                 "archive_url": { "type": "string" },
                 "tag": { "type": "string" }
+            }
+        }),
+        "read_game_logs" => json!({
+            "type": "object",
+            "required": ["install_dir"],
+            "properties": {
+                "install_dir": { "type": "string" },
+                "log_kind": { "type": "string", "enum": ["auto", "bepinex", "ue4ss", "reshade"] },
+                "tail_lines": { "type": "integer", "minimum": 1, "maximum": 500 },
+                "filter": { "type": "string" }
             }
         }),
         _ => json!({ "type": "object", "properties": {} }),

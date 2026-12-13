@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nekod · 模组验证"
+  short_description: "核验 Nekod 模组包、功能与回滚证据，区分静态检查和实机结论"
+  default_prompt: "请用 $nekod-mod-testing 只读检查这个 .nmod 源目录，列出通过的检查和待实机验证的项目。"

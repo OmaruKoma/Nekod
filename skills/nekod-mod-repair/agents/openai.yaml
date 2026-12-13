@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nekod · 模组修复"
+  short_description: "诊断游戏更新后失效的 Nekod 模组，缩小故障范围并验证最小修复"
+  default_prompt: "请用 $nekod-mod-repair 排查游戏更新后失效的模组，先检查旧版本证据，给出最小修复和回归结果。"

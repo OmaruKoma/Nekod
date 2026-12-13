@@ -25,10 +25,23 @@ pub struct UnityTypeSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnityAssemblyOverview {
     pub assembly_path: String,
+    pub available_assembly_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub available_assemblies: Vec<String>,
     pub total_types: usize,
     pub returned_types: usize,
     pub types: Vec<UnityTypeSummary>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UnityTypeListOptions<'a> {
+    pub filter: Option<&'a str>,
+    pub namespace_filter: Option<&'a str>,
+    pub exclude_namespaces: &'a [String],
+    pub only_global: bool,
+    pub limit: usize,
+    pub include_compiler_generated: bool,
+    pub include_available_assemblies: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -145,12 +158,49 @@ pub fn list_types_in_assembly(
     limit: usize,
     include_compiler_generated: bool,
 ) -> Result<UnityAssemblyOverview, String> {
+    list_types_in_assembly_with_options(
+        dll_path,
+        available_assemblies,
+        &UnityTypeListOptions {
+            filter,
+            namespace_filter: None,
+            exclude_namespaces: &[],
+            only_global: false,
+            limit,
+            include_compiler_generated,
+            include_available_assemblies: true,
+        },
+    )
+}
+
+fn type_namespace(full_name: &str) -> &str {
+    let outer = full_name.split('+').next().unwrap_or(full_name);
+    outer.rsplit_once('.').map(|(ns, _)| ns).unwrap_or("")
+}
+
+pub fn list_types_in_assembly_with_options(
+    dll_path: &Path,
+    available_assemblies: Vec<String>,
+    opts: &UnityTypeListOptions<'_>,
+) -> Result<UnityAssemblyOverview, String> {
     let md = ParsedAssembly::from_file(dll_path)?;
-    let filter_lower = filter
+    let filter_lower = opts
+        .filter
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
-    let max_items = limit.clamp(1, 200);
+    let ns_filter_lower = opts
+        .namespace_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let excluded_lower: Vec<String> = opts
+        .exclude_namespaces
+        .iter()
+        .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let max_items = opts.limit.clamp(1, 200);
 
     let mut matched = Vec::new();
     for (idx, td) in md.type_defs.iter().enumerate() {
@@ -158,8 +208,27 @@ pub fn list_types_in_assembly(
         if full_name == "<Module>" {
             continue;
         }
-        if !include_compiler_generated && is_compiler_generated(&full_name) {
+        if !opts.include_compiler_generated && is_compiler_generated(&full_name) {
             continue;
+        }
+        let ns = type_namespace(&full_name);
+        if opts.only_global && !ns.is_empty() {
+            continue;
+        }
+        if let Some(ns_needle) = &ns_filter_lower
+            && !ns.to_ascii_lowercase().contains(ns_needle)
+        {
+            continue;
+        }
+        if !excluded_lower.is_empty() && !ns.is_empty() {
+            let ns_lower = ns.to_ascii_lowercase();
+            if excluded_lower.iter().any(|ex| {
+                ns_lower == *ex
+                    || (ns_lower.starts_with(ex.as_str())
+                        && ns_lower.as_bytes().get(ex.len()) == Some(&b'.'))
+            }) {
+                continue;
+            }
         }
         if let Some(needle) = &filter_lower
             && !full_name.to_ascii_lowercase().contains(needle)
@@ -188,9 +257,17 @@ pub fn list_types_in_assembly(
     let total_types = matched.len();
     matched.truncate(max_items);
 
+    let available_assembly_count = available_assemblies.len();
+    let returned_assemblies = if opts.include_available_assemblies {
+        available_assemblies
+    } else {
+        Vec::new()
+    };
+
     Ok(UnityAssemblyOverview {
         assembly_path: dll_path.display().to_string(),
-        available_assemblies,
+        available_assembly_count,
+        available_assemblies: returned_assemblies,
         total_types,
         returned_types: matched.len(),
         types: matched,
@@ -1390,6 +1467,57 @@ mod tests {
             && m.return_type == "Void"
             && m.param_count == 0
             && m.invoke_method_compatible));
+
+        let excluded = list_types_in_assembly_with_options(
+            &dll,
+            vec!["Assembly-CSharp.dll".to_owned(), "Extra.dll".to_owned()],
+            &UnityTypeListOptions {
+                filter: None,
+                namespace_filter: None,
+                exclude_namespaces: &["Demo".to_owned()],
+                only_global: false,
+                limit: 50,
+                include_compiler_generated: false,
+                include_available_assemblies: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(excluded.total_types, 0);
+        assert_eq!(excluded.available_assembly_count, 2);
+        assert!(excluded.available_assemblies.is_empty());
+
+        let only_demo = list_types_in_assembly_with_options(
+            &dll,
+            vec!["Assembly-CSharp.dll".to_owned()],
+            &UnityTypeListOptions {
+                filter: Some("Player"),
+                namespace_filter: Some("Demo"),
+                exclude_namespaces: &[],
+                only_global: false,
+                limit: 50,
+                include_compiler_generated: false,
+                include_available_assemblies: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(only_demo.total_types, 1);
+        assert_eq!(only_demo.types[0].full_name, "Demo.PlayerController");
+
+        let only_global = list_types_in_assembly_with_options(
+            &dll,
+            vec!["Assembly-CSharp.dll".to_owned()],
+            &UnityTypeListOptions {
+                filter: None,
+                namespace_filter: None,
+                exclude_namespaces: &[],
+                only_global: true,
+                limit: 50,
+                include_compiler_generated: false,
+                include_available_assemblies: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(only_global.total_types, 0);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nekod · 界面汉化"
+  short_description: "把游戏界面原文整理成可回滚的 Nekod 汉化词条，检查动态文本和字体"
+  default_prompt: "请用 $nekod-localization 将提供的游戏菜单原文整理成简体中文词条，标出需结合场景确认的翻译。"

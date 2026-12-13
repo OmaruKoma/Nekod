@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nekod · Unreal 模组"
+  short_description: "为单机 Unreal 游戏核对 UE4SS 依赖、对象和功能绑定"
+  default_prompt: "请用 $nekod-unreal-mod 检查一个 UE4SS 模组的依赖、场景条件和功能绑定。"

@@ -186,6 +186,12 @@ pub const PLANNED_MCP_TOOLS: &[McpToolSpec] = &[
         read_only: true,
         requires_explicit_authorization: false,
     },
+    McpToolSpec {
+        name: "read_game_logs",
+        group: McpToolGroup::RuntimeInspection,
+        read_only: true,
+        requires_explicit_authorization: false,
+    },
 ];
 
 #[cfg(test)]
@@ -253,7 +259,7 @@ mod tests {
         let list_val: Value = serde_json::from_str(&list_reply).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), PLANNED_MCP_TOOLS.len());
-        assert_eq!(tools.len(), 25);
+        assert_eq!(tools.len(), 26);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1135,6 +1141,103 @@ print("hi")
         assert_eq!(fns_res["data"]["count"], 1);
 
         bg.join().unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inspect_env_and_recommend_adapter_work_with_unregistered_install_dir() {
+        let (server, root) = test_server("unregistered_dir");
+        let game_dir = root.join("MockUnityGame");
+        fs::create_dir_all(game_dir.join("MyGame_Data").join("Managed")).unwrap();
+        fs::create_dir_all(game_dir.join("BepInEx").join("core")).unwrap();
+        fs::write(game_dir.join("MyGame.exe"), b"MZdummy").unwrap();
+        fs::write(game_dir.join("UnityCrashHandler64.exe"), b"MZcrash").unwrap();
+
+        let env = server
+            .dispatch_tool(
+                "inspect_game_environment",
+                &json!({ "install_dir": game_dir.to_string_lossy() }),
+            )
+            .unwrap();
+        assert_eq!(env["executable_exists"], true);
+        assert!(
+            env["executable_path"]
+                .as_str()
+                .unwrap()
+                .ends_with("MyGame.exe")
+        );
+
+        let rec = server
+            .dispatch_tool(
+                "recommend_runtime_adapter",
+                &json!({ "install_dir": game_dir.to_string_lossy() }),
+            )
+            .unwrap();
+        assert!(rec["game_id"].is_null());
+        assert_eq!(rec["executable_exists"], true);
+        assert_eq!(rec["primary_adapter"], "unity_bridge_v1");
+
+        // Anti-cheat refusal still applies on pure install_dir recommendation.
+        fs::create_dir_all(game_dir.join("EasyAntiCheat")).unwrap();
+        let err = server
+            .dispatch_tool(
+                "recommend_runtime_adapter",
+                &json!({ "install_dir": game_dir.to_string_lossy() }),
+            )
+            .unwrap_err();
+        assert!(matches!(err, McpError::PolicyRefusal(_)));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_game_logs_reads_and_filters_bepinex_and_ue4ss_logs() {
+        let (server, root) = test_server("read_game_logs");
+        let game_dir = root.join("LogGame");
+        fs::create_dir_all(game_dir.join("BepInEx")).unwrap();
+        fs::create_dir_all(game_dir.join("ue4ss")).unwrap();
+        fs::write(
+            game_dir.join("BepInEx").join("LogOutput.log"),
+            "line1 info\nline2 [DuelArena] Loaded v1.0.3\nline3 warn\nline4 [DuelArena] Ready\n",
+        )
+        .unwrap();
+        fs::write(
+            game_dir.join("ue4ss").join("UE4SS.log"),
+            "ue line 1\nue line 2 bridge ready\n",
+        )
+        .unwrap();
+
+        let res = server
+            .dispatch_tool(
+                "read_game_logs",
+                &json!({
+                    "install_dir": game_dir.to_string_lossy(),
+                    "filter": "duelarena",
+                    "tail_lines": 10
+                }),
+            )
+            .unwrap();
+        assert_eq!(res["log_kind"], "bepinex");
+        assert_eq!(res["returned_lines"], 2);
+        assert_eq!(res["lines"][0], "line2 [DuelArena] Loaded v1.0.3");
+        assert_eq!(res["lines"][1], "line4 [DuelArena] Ready");
+        assert_eq!(res["discovered_logs"].as_array().unwrap().len(), 2);
+
+        let ue = server
+            .dispatch_tool(
+                "read_game_logs",
+                &json!({
+                    "install_dir": game_dir.to_string_lossy(),
+                    "log_kind": "ue4ss",
+                    "tail_lines": 1
+                }),
+            )
+            .unwrap();
+        assert_eq!(ue["log_kind"], "ue4ss");
+        assert_eq!(ue["total_lines"], 2);
+        assert_eq!(ue["returned_lines"], 1);
+        assert_eq!(ue["lines"][0], "ue line 2 bridge ready");
+
         let _ = fs::remove_dir_all(&root);
     }
 }

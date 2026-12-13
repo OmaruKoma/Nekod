@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nekod · Unity 模组"
+  short_description: "核对 Mono 或 IL2CPP 环境，制作 Unity 桥接功能并设计还原测试"
+  default_prompt: "请用 $nekod-unity-mod 检查 Unity 暂停功能的配置、依赖及恢复原速度的条件。"
