@@ -3029,6 +3029,7 @@ async fn export_standalone_mod(
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
+                    let _ = (filter_label, filter_ext);
                     let mut cmd = Command::new("zenity");
                     cmd.args([
                         "--file-selection",

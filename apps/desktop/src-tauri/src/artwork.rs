@@ -648,6 +648,7 @@ fn extract_exe_icon_png_data_uri(_exe_path: &Path) -> Option<String> {
 
 /// Minimal dependency-free RGBA PNG encoder using uncompressed zlib stored blocks.
 /// Ideal for small 32x32–64x64 extracted executable icons (~16 KiB raw).
+#[cfg(any(target_os = "windows", test))]
 fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let row_bytes = (width as usize) * 4;
     let raw_len = (height as usize) * (row_bytes + 1);
@@ -693,6 +694,7 @@ fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     png
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(chunk_type);
@@ -702,6 +704,7 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     for &b in bytes {
         crc ^= u32::from(b);
@@ -716,6 +719,7 @@ fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     crc
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn adler32(bytes: &[u8]) -> u32 {
     const MOD: u32 = 65521;
     let mut s1: u32 = 1;

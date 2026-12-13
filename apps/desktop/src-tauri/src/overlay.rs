@@ -389,6 +389,7 @@ fn find_game_client_rect(_target_pid: u32) -> Option<(i32, i32, u32, u32)> {
 
 /// Cleans a raw OS window title captured from a running game process and filters out
 /// transient splash, console, and crash-handler titles.
+#[cfg(any(target_os = "windows", test))]
 pub fn sanitize_captured_window_title(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .trim()
