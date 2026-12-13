@@ -1,76 +1,64 @@
 # Nekod
 
-[简体中文](README.md) | [English](README.en.md) | **日本語**
-
-> ✨ **本プロジェクトは Gemini Neon モデルのみで開発されました :p**
+[English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
 
 **Modding games, together.**  
-*Open-source Community Mod Platform (`v1.0.0`) — オフラインシングルプレイゲーム向けのオープンソース Mod・トレーナー統合プラットフォーム*
+*オープンソースの宣言的シングルプレイ Mod・トレーナー管理プラットフォーム — 統一規格 `.nmod` を核に設計。*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-38B788.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-111514.svg)](.github/workflows/release.yml)
+[![Release](https://img.shields.io/badge/Release-v1.0.0-111514.svg)](https://github.com/OmaruKoma/Nekod/releases)
+[![Mod Bucket](https://img.shields.io/badge/Official_Mods-Nekod--Mods-38B788.svg)](https://github.com/OmaruKoma/Nekod-Mods)
 
-Nekod は一般プレイヤーと Mod クリエイター双方のために設計されたオープンソースのシングルプレイゲーム支援プラットフォームです。**Deep Emerald Obsidian** 配色の高密度ワークベンチと即時多言語切替（**简体中文 / English / 日本語**）を備え、単独トレーナー、Cheat Engine `.CT` テーブル、Unity（BepInEx Mono / IL2CPP）、Unreal Engine（RE-UE4SS）向け Mod を検証可能な `.nmod` オープン規格に統合します。
-
-> **2つの体験を明確に分離:**
-> - **一般プレイヤー向け（AI 不要・ノーコード）：** Nekod デスクトップを起動するだけでゲーム自動検出、オンラインストアからのワンクリック導入、複数 Mod 同時注入、グローバルホットキー設定、クリックスルー RGB HUD 表示が利用できます。**AI アカウント・API キー・MCP・CLI は一切不要です。**
-> - **クリエイター &「MCP で AI に“お願い”して Mod 作成」（任意）：** オプションの `nekod-mcp.exe` を MCP 対応 AI に接続すると、プログラミング不要の自然な会話でゲーム構造を安全に調査させ、SHA-256 検証済み `.nmod` パッケージを生成・梱包できます。
+Nekod は、シングルプレイ用トレーナー、Cheat Engine の `.CT` テーブル、Unity（BepInEx Mono / IL2CPP）リフレクション Mod、Unreal Engine（RE-UE4SS）Lua Mod を、オープンで監査可能かつ安全にロールバックできる共通パッケージ形式 **`.nmod`** に統一します。デスクトップワークベンチで一元管理・併用できるほか、**任意の Unity / UE4SS `.nmod` をクライアント不要の単体 `.dll` / `.zip` としてワンクリック書き出し**も可能です。
 
 ---
 
-## 主な特徴 / Highlights
+## なぜ Nekod と `.nmod` を作ったのか？
 
-- **Deep Emerald Obsidian ワークベンチ：** `#0B1B16` 深森林グリーンサイドバー + `#0B0E0D` オブシディアン作業領域 + 最小限の `1px` 境界線と `#38B788` ミントエメラルド強調色。起動直後から 2 カラム作業画面を表示し、**简体中文 / English / 日本語**を即時切替可能。
-- **公式 Mod リポジトリ標準対応：** 公式バケット [`OmaruKoma/Nekod-Mods`](https://github.com/OmaruKoma/Nekod-Mods)（ソース公開・SHA-256 検証・`game-manifest.json` 自動登録）を初期購読し、任意のサードパーティ `registry.json` も追加できます。
-- **複数 Mod 同時併用 & LIFO ロールバック：** 1 つのゲームに複数 `.nmod`（例：ゲームプレイ改変 Mod + UI 日本語/中国語化 Mod）を重ねて注入でき、`PatchLedger` により LIFO 順で安全に復元します。
-- **快適なプレイ体験：** **起動して自動注入（Play & Inject）**、自動アタッチ、キー押下録音ホットキーカプセル、トレイ常駐、ゲーム右上クリックスルー **RGB ArrayList HUD オーバーレイ** を搭載。
-- **内蔵コンパニオンブリッジ & ローダー管理（`DeploymentLedger`）：**
-  - **Unity Mono / IL2CPP（`v0.5.5`）：** UnityExplorer 不要。BepInEx + `NekodUnityBridge` を自動配備し、フィールド固定、Harmony フック、クォータニオン SpinBot、DamageAura、GameObject 表示切替、パッケージ内 SHA-256 検証済みテクスチャ/マテリアル置換を実現。
-  - **Unreal Engine 4/5（`v0.7.3`）：** `RE-UE4SS` + `NekodBridge` を自動配備し、シングルスレッド・ゲームスレッド同期で実行時 UMG 翻訳、粘着 UProperty ロック、エイムロック、自動射撃、三人称 SpinBot、`ApplyDamage` オーラなどを実行。
-- **Fail-Closed `.CT` 静的コンバータ：** モジュール相対オフセット・ポインタチェーン・`aobscanmodule + db` のみを SHA-256 付き宣言的パッケージへ安全に変換し、`{$lua}`・`alloc()`・外部スクリプトは確実に拒否します。
+シングルプレイ Mod 環境には、長年の 4 つの課題があります：
+- **形式の分断：** 単体 `.exe` トレーナー、`.CT` テーブル、BepInEx `.dll`、UE4SS `.lua`、翻訳パッチがすべて別々の導入手順・操作体系を要求します。
+- **ブラックボックスと汚れるゲームフォルダ：** 閉鎖バイナリは何を書き換えるか分からず、ゲーム更新で静かに壊れ、アンインストール後もゴミファイルが残りがちです。
+- **クライアント囲い込み vs. 管理不在：** 専用クライアント必須の Mod は配布しづらく、逆にバラバラのプラグインには統一ホットキーやロールバックがありません。
+- **AI 時代のギャップ：** AI は既にゲーム構造を解析できますが、毎回生コードやバイナリ注入を手書きさせると壊れやすく、監査や共有が困難です。
 
----
+**`.nmod` は 1 つの宣言的コントラクトでこれらを解決します：**
 
-## クイックスタート（プレイヤー向け / Windows x64）
-
-### 1. ダウンロードとインストール
-
-**Releases** ページから取得できます（必要に応じて `SHA256SUMS.txt` でハッシュ検証可能）：
-
-- **インストーラー版（推奨）：** `nekod-windows-x64-setup.exe`（NSIS ユーザーインストーラー）
-- **ポータブル版：** `nekod-windows-x64-portable.zip`（`nekod-desktop.exe`、`nekod-validator.exe`、任意利用の `nekod-mcp.exe` を同梱）
-
-```powershell
-# ハッシュ確認（任意）
-Get-FileHash .\nekod-windows-x64-setup.exe -Algorithm SHA256
-```
-
-### 2. 4 ステップで使い始める
-
-1. **ゲームを検出：** 左側のサイドバーに Steam / Epic / GOG ゲームが自動検出されます。ポータブル版などは左上の `+` からフォルダや `.exe` を追加できます。
-2. **`.nmod` を入手：**
-   - 上部タブの **「Mod ストア」** → **「すべて同期」** から `OmaruKoma/Nekod-Mods` の Mod をインストール；
-   - またはローカルの `.nmod` / `.ct` ファイルを Nekod ウィンドウへ**ドラッグ＆ドロップ**するだけでも導入できます。
-3. **ブリッジ配備（必要な場合）：** Unity / Unreal ゲームで必要な場合、詳細メニュー（`···`）または下部ドロワーから BepInEx / RE-UE4SS とコンパニオンブリッジをワンクリック配備します。
-4. **権限承認して起動：** Default-Deny 権限一覧を確認して承認後、**「起動して自動注入」**（または起動済みゲームに**「ワンクリック注入」**）を押すだけです。
+| 観点 | 従来のトレーナー / 単体プラグイン | Nekod + `.nmod` |
+| :--- | :--- | :--- |
+| **パッケージ形式** | 分断（`.exe` / `.CT` / `.dll` / `.lua`） | エンジン横断の統一 `.nmod`（JSON Schema 厳格検証） |
+| **透明性と安全性** | ブラックボックス実行・権限不明 | 可読マニフェスト + `SHA-256` 検証 + `(id, version, sha256)` 紐付けの **Default-Deny** 承認 |
+| **ロールバックと復元** | 手動削除・残骸が残りやすい | LIFO メモリ復元（`PatchLedger`）+ ハッシュ台帳による無痕復元（`DeploymentLedger`） |
+| **複数 Mod 併用** | ホットキー競合・UI バラバラ | 同一ゲームへの複数 `.nmod` 重ね掛け + 統一ホットキー + 透過 **RGB HUD オーバーレイ** |
+| **配布の自由度** | クライアント依存または手動管理 | Nekod で集中管理しつつ、**単体 BepInEx `.dll` / RE-UE4SS `.zip` へワンクリック書き出し** |
+| **AI 支援開発** | 毎回壊れやすい生コード生成 | `nekod-mcp`（読み取り専用調査）+ 6 つの Agent Skills → 検証済み `.nmod` 生成 |
 
 ---
 
-## MCP で AI に「お願い」して Mod を作る（ノーコード Mod 工房）
+## 2 つの純粋な体験
 
-> **コードを書けなくても専用 Mod を作れます！**  
-> ストアにお目当てのマイナーゲーム用 Mod がまだない場合でも、同梱の **`nekod-mcp.exe`** を MCP 対応 AI アシスタントへ接続すれば、日常会話で「無敵と所持金無限の Mod を作って」と頼むだけで、AI がゲーム構造を調査して `.nmod` パッケージを組み上げてくれます。
+### 1. 一般プレイヤー向け — AI 不要・コード不要・完全オフライン
+一般プレイヤーに AI モデル、API キー、MCP、コマンドラインは一切不要です。
 
-### ステップ 1：`nekod-mcp.exe` を用意
+- **モダンなワークベンチ（ダーク / ライト両対応・`EN` / `中文` / `日本語`）：** Tauri 2 + React + TypeScript 製。Steam / Epic / GOG ライブラリを自動検出し、ポータブル版やローカル `.exe` も `+` から即登録できます。
+- **快適なローカルライブラリ管理：**
+  - **実ウィンドウタイトル自動取得 + メモ欄の分離：** ゲーム起動後に実際の OS ウィンドウタイトルを自動取得して永続化しつつ、ユーザー独自のメモ（別名）を干渉せず管理・検索できます。
+  - **`.exe` アイコンのオフライン自動抽出 & カスタムカバー：** Windows `.exe` から 64×64 透過 PNG アイコンを完全オフラインで自動抽出。任意のローカル画像をカバーとして Nekod の `AppData` にキャッシュでき、ゲームフォルダを一切汚しません。
+- **公式 Mod ストア & ドラッグ＆ドロップ：** 標準で [`OmaruKoma/Nekod-Mods`](https://github.com/OmaruKoma/Nekod-Mods) を購読し、サードパーティの `registry.json` 追加や `.nmod` / `.zip` / `.ct` のウィンドウドロップにも対応。
+- **シームレスな注入と操作：** **起動して自動注入（Play & Inject）**、自動アタッチ、複数 Mod 併用（機能 Mod + リアルタイム翻訳など）、クリック録音式グローバルホットキー、タスクトレイ常駐、クリックスルー **RGB HUD オーバーレイ**。
+- **クライアント不要の単体書き出し：**
+  - **Unity → 単体 BepInEx `.dll`：** `Insert` クリック GUI、`End` RGB HUD、`BepInEx/config/*.cfg` 永続化を内蔵した単一 `.dll` をビルド（`.NET SDK` 未導入時は `build.ps1` 付きソース `.zip` へ自動フォールバック）。
+  - **Unreal Engine → 単体 RE-UE4SS `.zip`：** `enabled.txt`、UTF-8 BOM なし `Scripts/main.lua`、`RegisterKeyBind`、起動時自動 UI 翻訳を含む単体アーカイブを書き出し。
 
-- **ポータブル版（`nekod-windows-x64-portable.zip`）：** 解凍フォルダ内に `nekod-mcp.exe` が同梱されています。
-- **ソースからビルド：** `cargo build --release -p nekod-mcp` で `target\release\nekod-mcp.exe` が生成されます。
+### 2. 制作者・AI 支援 Mod 開発向け（オプション）
+任意の MCP 対応 AI クライアント（Claude Code / Cursor / Antigravity / Windsurf など）に **`nekod-mcp`**（読み書き厳格分離の 26 ツール）と 6 つのモデル非依存 **Agent Skills** を接続できます：
 
-### ステップ 2：AI クライアントの MCP 設定に追加
+- **読み取り専用調査：** `inspect_game_environment`、`recommend_runtime_adapter`、`inspect_unity_assemblies`（Rust 製 ECMA-335 解析 + 名前空間フィルタ）、`read_game_logs`、`probe_unity_bridge`、`probe_ue4ss_bridge`、`analyze_ct_file`。
+- **制御付き生成・検証：** `forge_nmod_package`、`pack_nmod_archive`、`verify_forged_mod_package`、`export_standalone_mod`。
+- **6 つの Agent Skills**（[`skills/README.md`](skills/README.md)）：
+  `nekod-mod-creator` · `nekod-unity-mod` · `nekod-unreal-mod` · `nekod-localization` · `nekod-mod-testing` · `nekod-mod-repair`。
 
-お使いのクライアント設定に以下を追加してください（`"command"` は実在する絶対パスに書き換え、`\` は `\\` とエスケープしてください）：
-
-#### Claude Desktop / Antigravity / Qoder / Windsurf
+<details>
+<summary><strong>MCP 設定とプロンプト例（クリックして展開）</strong></summary>
 
 ```json
 {
@@ -79,104 +67,70 @@ Get-FileHash .\nekod-windows-x64-setup.exe -Algorithm SHA256
       "command": "D:\\Tools\\Nekod\\nekod-mcp.exe",
       "args": [
         "--data-dir",
-        "C:\\Users\\ユーザー名\\AppData\\Roaming\\org.nekod.desktop"
+        "C:\\Users\\YourName\\AppData\\Roaming\\org.nekod.desktop"
       ]
     }
   }
 }
 ```
 
-#### Cursor（`.cursor/mcp.json`）
+- `--data-dir` を省略すると一時サンドボックス（`nekod-mcp-dev`）で動作します。接続後に **26 ツール**が表示されれば準備完了です。
+- AI がゲームメモリを無断書き換えしたり、権限承認やアンチチート制限を回避することは設計上できません。生成された `.nmod` は必ず Nekod の Schema / SHA-256 / Default-Deny 確認を通過します。
 
-```json
-{
-  "mcpServers": {
-    "nekod": {
-      "command": "D:\\Tools\\Nekod\\nekod-mcp.exe"
-    }
-  }
-}
-```
-
-> **ヒント：** `--data-dir` に Nekod デスクトップのデータフォルダを指定すると登録済みゲームをそのまま参照できます（省略時は一時サンドボックスを使用）。設定後に AI クライアントを再起動し、**24 個の `nekod` ツール**が認識されていれば準備完了です。
-
-### ステップ 3：ゲーム側の下準備（1 分）
-
-1. **Nekod デスクトップ**に対象のシングルプレイゲームを追加して選択します。
-2. Unity / Unreal ゲームの場合、ヘッダーの `···` メニューから**ブリッジ配備**を行い、ゲームを起動してプレイ画面に入ります。
-
-### ステップ 4：「お願いテンプレート」をコピーして AI に送信
-
-#### お願い例 1：Unity ゲーム用トレーナー（無敵 / 通貨 / 移動速度）
-> 「`nekod` MCP を使って追加済みの Unity シングルプレイゲーム（パス：`D:\Games\MyUnityGame`）を調べてください：
-> 1. まず `inspect_game_environment` と `inspect_unity_assemblies`（読み取り専用）で HP・所持金/弾薬・移動速度に関わるクラスとフィールドを特定してください。
-> 2. ゲームと Nekod ブリッジは起動済みなので、必要なら `probe_unity_bridge` で実際のインスタンス名を確認してください。
-> 3. `forge_nmod_package` で【無敵（F5）/ 所持金 99999（F6）/ 移動速度倍率スライダー】を持つ `.nmod` を作成し、`verify_forged_mod_package` で検証後に `pack_nmod_archive` で出力した `.nmod` パスを教えてください。」
-
-#### お願い例 2：Unreal Engine 4/5（`ue4ss_bridge_v1`）Mod 作成
-> 「UE4SS ブリッジ導入済みの起動中 Unreal ゲームを `nekod` MCP で確認してください：
-> 1. `probe_ue4ss_bridge`（読み取り専用）でプレイヤーやインベントリの UProperty / UFunction 名を調査してください。
-> 2. `forge_nmod_package`、`verify_forged_mod_package`、`pack_nmod_archive` を使って、スタミナ無限・無反動・アイテム補充を備えた `ue4ss_bridge_v1` `.nmod` を作成してください。」
-
-#### お願い例 3：Cheat Engine `.CT` テーブルを安全な `.nmod` に変換
-> 「`D:\Downloads\Game.CT` を `analyze_ct_file` で解析し、安全な静的オフセット・ポインタ・AOB パッチだけを抽出して `.nmod` パッケージとして生成・梱包してください（危険な Lua や外部スクリプトは除外すること）。」
-
-### なぜ安全なのか？（読み書き完全分離 & Default-Deny）
-
-| ツールグループ | 読み取り専用プローブ（副作用なし） | 制御された生成・検証（明示的承認必須） |
-| :--- | :--- | :--- |
-| **ゲーム・エンジン検出** | `list_installed_games`, `get_game_info`, `inspect_game_environment`, `recommend_runtime_adapter`, `inspect_unity_assemblies` | — |
-| **ライブブリッジ調査** | `probe_unity_bridge`（`ping` / `list_types` / `list_members` / `find_instances` / `dump_hierarchy` / `get_field` 限定）, `probe_ue4ss_bridge`, `inspect_authorized_game_process`, `inspect_trainer_state`, `get_execution_logs` | — |
-| **Mod 鍛造 & `.CT` 解析** | `analyze_ct_file`, `validate_trainer_manifest`, `inspect_trainer` | `forge_nmod_package`, `pack_nmod_archive`, `create_trainer_manifest`, `generate_trainer_template` |
-| **互換性 & リリース検証** | `check_game_version`, `validate_compatibility`, `inspect_runtime_diagnostics`, `validate_repository`, `inspect_registry_entry` | `verify_forged_mod_package`, `prepare_trainer_release` |
-
-AI は権限の自動昇格、信頼ティアの改ざん、アンチチート回避を一切行えません。生成された `.nmod` も Nekod 導入時に JSON Schema 検証・SHA-256 確認・ユーザー承認ゲートを必ず通過します。
+</details>
 
 ---
 
-## 6 層アーキテクチャ & セキュリティ方針
+## 対応エンジンとコンパニオンブリッジ
 
-| Layer | 名称 | パス |
-| :--- | :--- | :--- |
-| **L1** | Desktop Application（Tauri 2 + React、AI / MCP 非依存） | [`apps/desktop/`](apps/desktop/README.md) |
-| **L2** | Application Core（ゲーム管理・権限・レジストリ） | [`crates/nekod-core/`](crates/nekod-core/Cargo.toml) |
-| **L3** | Trainer Runtime（Win32/Linux、Unity/UE4SS、`PatchLedger`、`DeploymentLedger`） | [`crates/trainer-runtime/`](crates/trainer-runtime/Cargo.toml) |
-| **L4** | SDK & Protocol（`GameManifest` / `TrainerManifest` / `ModManifest` v2） | [`sdk/`](sdk/manifest/Cargo.toml), [`schemas/`](schemas/README.md) |
-| **L5** | Community Registry（`OmaruKoma/Nekod-Mods` 仕様 & `nekod-validator`） | [`community/`](community/README.md), [`tools/trainer-validator/`](tools/trainer-validator/Cargo.toml) |
-| **L6** | AI Developer Tooling（任意接続 `nekod-mcp`、Agent Skills） | [`crates/nekod-mcp/`](crates/nekod-mcp/Cargo.toml), [`skills/`](skills/README.md) |
+すべてのローダーとブリッジは **`DeploymentLedger`** で SHA-256 管理され、ワンクリックで導入・無痕復元できます。
 
-- **Default-Deny 権限モデル：** 承認は `(trainer_id, version, manifest_sha256)` に束縛され、改変時は再承認を強制します。
-- **シングルプレイ専用：** アンチチート回避・ステルス注入・オンライン不正行為は厳禁です。検出時は即座に処理を中断します（[`SECURITY.md`](SECURITY.md)）。
+| エンジン / ランタイム | アダプター | バージョン | 主な機能 |
+| :--- | :--- | :--- | :--- |
+| **Unity Mono (BepInEx 5)** | `unity_bridge_v1` | **`v0.5.7`**（`net472`・`netstandard.dll` 不要） | フィールド常時ロック、`@hips` LateUpdate クォータニオン SpinBot + AntiAim、Harmony `SilentAim` & `AutoFire`、頭部/弱点 `TargetLock`（樽などプロップ除外）、`DamageAura`、`HookSetField`、検証済みテクスチャ置換 |
+| **Unity IL2CPP (BepInEx 6)** | `unity_bridge_v1` | **`v0.5.7`**（`net6.0`） | Mono 版と同等の全機能（IL2CPP 安全リフレクション、Harmony フック、`Il2CppStructArray` テクスチャ置換） |
+| **Unreal Engine 4 / 5 (RE-UE4SS)** | `ue4ss_bridge_v1` | **`v0.7.3`** | ゲームスレッド単一フレームポンプ、File-IPC/TCP、UMG リアルタイム翻訳 + フォントフォールバック、UProperty ロック、三人称 SpinBot、AimLock、AutoFire、ネイティブ `ApplyDamage` KillAura |
+| **ネイティブ / Cheat Engine `.CT`** | `declarative_patch_v1` | 内蔵 | 静的相対オフセット・ポインタチェーン・`aobscanmodule` パッチの LIFO ロールバック（`{$lua}` や `alloc()` は fail-closed 拒否） |
+| **RE Engine / Godot** | `reframework` / `godot` | `v0.1.0` | 基本スクリプトブリッジ基盤 |
 
 ---
 
-## コントリビュート & ソースからのビルド
+## クイックスタート
 
-実ゲーム用 `.nmod` パッケージは [**`OmaruKoma/Nekod-Mods`**](https://github.com/OmaruKoma/Nekod-Mods) で管理されています。本体 `examples/` には検証用最小スターターのみを収録しています。
+### プレイヤー（Windows x64）
+1. **Releases** から `nekod-windows-x64-setup.exe` または `nekod-windows-x64-portable.zip` をダウンロード。
+2. Nekod を起動すると Steam / Epic / GOG ゲームを自動検出。ローカルゲームは `+` からフォルダまたは `.exe` を追加。
+3. **Mod ストア** から公式 `OmaruKoma/Nekod-Mods` を同期して導入するか、`.nmod` / `.ct` をウィンドウへドロップ。
+4. 必要に応じてブリッジをワンクリック配備し、権限承認後に **「起動して自動注入」** をクリック。
+
+### ソースからのビルド
 
 ```bash
-# 1. フロントエンドのビルド
+# 1. フロントエンドビルド
 npm --prefix apps/desktop install
 npm --prefix apps/desktop run build
 
-# 2. フォーマット・Clippy・全テストの実行
+# 2. Rust フォーマット・Clippy・全テスト実行
 cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 3. スターターパッケージの検証
-cargo run -p nekod-validator -- package examples/sample-singleplayer-rpg
-cargo run -p nekod-validator -- nmod examples/unity-standalone-starter
-cargo run -p nekod-validator -- nmod examples/unity-explorer-mcp-starter
-
-# 4. 開発起動 / リリースバイナリ生成
+# 3. 開発モード起動 / Release ビルド
 cd apps/desktop && npm run tauri dev
-cargo build --release -p nekod-desktop -p nekod-mcp -p nekod-validator
+./apps/desktop/node_modules/.bin/tauri build --no-bundle
 ```
 
 ---
 
+## セキュリティとシングルプレイ方針
+
+- **シングルプレイ専用：** アンチチート回避、ステルス注入、カーネル回避、オンライン不正機能は一切実装せず、アンチチート検出時は fail-closed で即中止します。
+- **Default-Deny 権限管理：** すべての `.nmod` は要求権限を明示し、承認は `(trainer_id, version, manifest_sha256)` に厳格バインドされます。
+- **完全オフラインプライバシー：** ライブラリ画像、`.exe` アイコン抽出、メモ、ウィンドウタイトルはすべてローカル SQLite / `AppData` に保存され、外部送信は一切行いません。
+
+詳細は [`SECURITY.md`](SECURITY.md) および [`docs/security-and-permission-model.md`](docs/security-and-permission-model.md) を参照してください。
+
 ## License
 
-Licensed under the [MIT License](LICENSE) (see [ADR-009](TECHNICAL_DECISIONS.md#adr-009-repository-license-mit)).
+[MIT License](LICENSE) の下で公開されています。

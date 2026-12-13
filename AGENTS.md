@@ -12,6 +12,8 @@
 3. [`ROADMAP.md`](ROADMAP.md) 与 [`docs/runtime-engine-ecosystem.md`](docs/runtime-engine-ecosystem.md) — `P0–P5` 及 `V1.1 / V2` 多引擎架构规划
 4. [`docs/v1.1-roadmap.md`](docs/v1.1-roadmap.md) — 玩家端桌面 UX 与生态完善路线
 
+涉及 `.nmod` 创作、汉化、验证或修复时，按 [skills/README.md](skills/README.md) 选择相关的 `SKILL.md`。例如“帮我做个 Mod”从 [nekod-mod-creator](skills/nekod-mod-creator/SKILL.md) 开始，“更新后失效”从 [nekod-mod-repair](skills/nekod-mod-repair/SKILL.md) 开始。可直接读取仓内文件，无需全局安装。
+
 ---
 
 ## 2. 当前基线与 Git 工作区快照 / Live Baseline & Working Tree
