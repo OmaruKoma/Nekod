@@ -21,7 +21,7 @@ namespace Nekod.UnityBridge
     /// </summary>
     internal sealed class BridgeServer
     {
-        public const string BridgeVersion = "0.5.5";
+        public const string BridgeVersion = "0.5.7";
 
         private sealed class PendingWork
         {
@@ -242,6 +242,10 @@ namespace Nekod.UnityBridge
             public long SpinNodeMissMs = -1;
             public bool SpinLocal;
             public bool SpinInLateUpdate;
+            public bool AnimatedBone;
+            public float AntiAimPitchDeg;
+            public Transform HeadBone;
+            public int HeadBoneOwnerId;
             public bool HasOriginalRotation;
             public Quaternion OriginalRotation;
             public bool AimAtTarget;
@@ -255,6 +259,48 @@ namespace Nekod.UnityBridge
             public long LastPlayerMissMs = -1;
             public UnityEngine.Component CurrentTarget;
             public int AppliedTicks;
+        }
+
+        private sealed class SilentAimPin
+        {
+            public string Id;
+            public Type PlayerType;
+            public Type TargetType;
+            public Type RequireActiveType;
+            public Type ShooterType;
+            public Type WeaponType;
+            public Type AlignType;
+            public Type WeakspotType;
+            public MemberBinding WeakspotWeightMember;
+            public Type ColliderType;
+            public Type AnimatorType;
+            public List<AliveCheckSpec> AliveChecks;
+            public float MaxRange;
+            public float HeightOffset;
+            public long IntervalMs;
+            public long LastTickMs;
+            public bool AutoFire;
+            public long AutoFireIntervalMs;
+            public long LastAutoFireMs;
+            public string AutoFireWeaponField;
+            public string AutoFireAmmoField;
+            public string AutoFireCooldownField;
+            public List<MethodInfo> PatchedVec3Methods = new List<MethodInfo>();
+            public List<MethodInfo> PatchedAlignMethods = new List<MethodInfo>();
+            public MethodInfo AutoFireWeaponShoot3;
+            public MethodInfo AutoFireShooterShoot2;
+            public UnityEngine.Component CachedRequireActive;
+            public long LastRequireActiveMissMs = -1;
+            public UnityEngine.Component CachedPlayer;
+            public long LastPlayerMissMs = -1;
+            public UnityEngine.Component CachedShooter;
+            public long LastShooterMissMs = -1;
+            public UnityEngine.Component LockedEnemy;
+            public volatile bool HasTarget;
+            public Vector3 TargetPoint;
+            public float LockedDistance;
+            public long RedirectCount;
+            public long AutoFireCount;
         }
 
         private sealed class MaterialBackupEntry
@@ -370,6 +416,8 @@ namespace Nekod.UnityBridge
         private readonly Dictionary<string, DamageAuraPin> _damageAuras = new Dictionary<string, DamageAuraPin>(StringComparer.Ordinal);
         private readonly Dictionary<string, SpinBotPin> _spinBots = new Dictionary<string, SpinBotPin>(StringComparer.Ordinal);
         private readonly List<SpinBotPin> _scratchSpinBots = new List<SpinBotPin>();
+        private readonly Dictionary<string, SilentAimPin> _silentAims = new Dictionary<string, SilentAimPin>(StringComparer.Ordinal);
+        private readonly List<SilentAimPin> _scratchSilentAims = new List<SilentAimPin>();
         private readonly Dictionary<string, List<MaterialBackupEntry>> _materialBackups = new Dictionary<string, List<MaterialBackupEntry>>(StringComparer.Ordinal);
         private readonly Dictionary<string, MethodHookPin> _methodHooks = new Dictionary<string, MethodHookPin>(StringComparer.Ordinal);
         private Harmony _harmony;
@@ -377,11 +425,17 @@ namespace Nekod.UnityBridge
         private static readonly object _hookDispatchLock = new object();
         private static readonly Dictionary<MethodBase, List<MethodHookPin>> _prefixDispatch = new Dictionary<MethodBase, List<MethodHookPin>>();
         private static readonly Dictionary<MethodBase, List<MethodHookPin>> _postfixDispatch = new Dictionary<MethodBase, List<MethodHookPin>>();
+        private static readonly Dictionary<MethodBase, List<SilentAimPin>> _silentAimVec3Dispatch = new Dictionary<MethodBase, List<SilentAimPin>>();
+        private static readonly Dictionary<MethodBase, List<SilentAimPin>> _silentAimAlignDispatch = new Dictionary<MethodBase, List<SilentAimPin>>();
         private static BridgeServer _activeHookServer;
         private static readonly MethodInfo _prefixCallbackMethod =
             typeof(BridgeServer).GetMethod(nameof(GenericHookPrefix), BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo _postfixCallbackMethod =
             typeof(BridgeServer).GetMethod(nameof(GenericHookPostfix), BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo _silentAimVec3CallbackMethod =
+            typeof(BridgeServer).GetMethod(nameof(SilentAimVec3Prefix), BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo _silentAimAlignCallbackMethod =
+            typeof(BridgeServer).GetMethod(nameof(SilentAimAlignPostfix), BindingFlags.NonPublic | BindingFlags.Static);
         private readonly Stopwatch _loopClock = Stopwatch.StartNew();
         private readonly Action<string> _log;
         private readonly string _unityVersion;
@@ -498,7 +552,7 @@ namespace Nekod.UnityBridge
 
         private void UpdateActivePinCountLocked()
         {
-            Volatile.Write(ref _activePinCount, _pins.Count + _targetLocks.Count + _damageAuras.Count + _spinBots.Count);
+            Volatile.Write(ref _activePinCount, _pins.Count + _targetLocks.Count + _damageAuras.Count + _spinBots.Count + _silentAims.Count);
         }
 
         private void ClearSceneCaches()
@@ -519,6 +573,8 @@ namespace Nekod.UnityBridge
                 {
                     _prefixDispatch.Clear();
                     _postfixDispatch.Clear();
+                    _silentAimVec3Dispatch.Clear();
+                    _silentAimAlignDispatch.Clear();
                     _activeHookServer = null;
                 }
                 harmonyToUnpatch = _harmony;
@@ -534,6 +590,7 @@ namespace Nekod.UnityBridge
                 _targetLocks.Clear();
                 _damageAuras.Clear();
                 _spinBots.Clear();
+                _silentAims.Clear();
                 Volatile.Write(ref _activePinCount, 0);
             }
             _clearCachesRequested = true;
@@ -606,6 +663,22 @@ namespace Nekod.UnityBridge
                     catch { _scratchSpinBots[i].LastTickMs = nowMs; }
                 }
                 _scratchSpinBots.Clear();
+            }
+
+            // SilentAim & AutoFire ticks run independently of slow field pins.
+            if (_silentAims.Count > 0)
+            {
+                _scratchSilentAims.Clear();
+                lock (_pins)
+                {
+                    foreach (SilentAimPin sa in _silentAims.Values) _scratchSilentAims.Add(sa);
+                }
+                for (int i = 0; i < _scratchSilentAims.Count; i++)
+                {
+                    try { TickSilentAim(_scratchSilentAims[i], nowMs); }
+                    catch { _scratchSilentAims[i].LastTickMs = nowMs; }
+                }
+                _scratchSilentAims.Clear();
             }
 
             if (nowMs < _nextDueTickMs) return;
@@ -953,6 +1026,12 @@ namespace Nekod.UnityBridge
                 case "unpin_spinbot":
                     return HandleUnpinSpinBot(p);
 
+                case "pin_silent_aim":
+                    return HandlePinSilentAim(p);
+
+                case "unpin_silent_aim":
+                    return HandleUnpinSilentAim(p);
+
                 case "pin_method_hook":
                     return HandlePinMethodHook(p);
 
@@ -1255,10 +1334,34 @@ namespace Nekod.UnityBridge
         /// <summary>
         /// Resolves a relative transform path (e.g. "Armature/Hips") under a root, and also
         /// accepts an absolute-ish path that contains the root's own name as its first segment.
+        /// Special tokens:
+        ///   "@hips" — auto-resolves humanoid Animator Hips bone (fallback: first SkinnedMeshRenderer child -> root)
+        ///   "@head" — auto-resolves humanoid Animator Head or Neck bone
         /// </summary>
-        private static Transform ResolveTransformPath(Transform root, string path)
+        private Transform ResolveTransformPath(Transform root, string path)
         {
             if (root == null || string.IsNullOrEmpty(path)) return null;
+            if (string.Equals(path, "@hips", StringComparison.OrdinalIgnoreCase))
+            {
+                Transform bone = ResolveHumanoidBone(root, 0); // HumanBodyBones.Hips = 0
+                if (bone != null) return bone;
+                Type smrType = ResolveType("UnityEngine.SkinnedMeshRenderer");
+                if (smrType != null)
+                {
+                    UnityEngine.Component smr = GetComponentOn(root, smrType, true, out _);
+                    if (!IsNullOrDestroyed(smr) && smr.transform != root)
+                    {
+                        Transform curSmr = smr.transform;
+                        while (curSmr.parent != null && curSmr.parent != root) curSmr = curSmr.parent;
+                        return curSmr;
+                    }
+                }
+                return root;
+            }
+            if (string.Equals(path, "@head", StringComparison.OrdinalIgnoreCase))
+            {
+                return ResolveHumanoidBone(root, 10) ?? ResolveHumanoidBone(root, 9); // Head = 10, Neck = 9
+            }
             string[] parts = path.Split('/');
             Transform cur = root;
             int start = 0;
@@ -1825,6 +1928,9 @@ namespace Nekod.UnityBridge
 
             string spinNodePath = GetString(p, "spin_node_path");
             bool spinInLateUpdate = GetBool(p, "late_update", !string.IsNullOrEmpty(spinNodePath));
+            bool defaultAnimatedBone = string.Equals(spinNodePath, "@hips", StringComparison.OrdinalIgnoreCase);
+            bool animatedBone = GetBool(p, "animated_bone", defaultAnimatedBone);
+            float antiAimPitchDeg = ClampFloat(GetFloat(p, "anti_aim_pitch", 0f), -89f, 89f);
             long nowMs = _loopClock.ElapsedMilliseconds;
 
             var pin = new SpinBotPin
@@ -1840,8 +1946,10 @@ namespace Nekod.UnityBridge
                 HeightOffset = ClampFloat(GetFloat(p, "height_offset", 4f), -200f, 200f),
                 RollSpeedDeg = ClampFloat(GetFloat(p, "roll_speed_deg", 360f), -2160f, 2160f),
                 SpinNodePath = spinNodePath,
-                SpinLocal = GetBool(p, "spin_local", true),
+                SpinLocal = GetBool(p, "spin_local", !defaultAnimatedBone),
                 SpinInLateUpdate = spinInLateUpdate,
+                AnimatedBone = animatedBone,
+                AntiAimPitchDeg = antiAimPitchDeg,
                 RollMember = rollMember,
                 AimAtTarget = aimAtTarget,
                 RequireAlive = GetBool(p, "require_alive", true),
@@ -1885,6 +1993,763 @@ namespace Nekod.UnityBridge
             }
             if (removed != null) RestoreSpinNode(removed);
             return OkJson(new Dictionary<string, object> { { "id", id }, { "unpinned", true } });
+        }
+
+        private Transform ResolveHumanoidBone(Transform root, int humanBodyBoneId)
+        {
+            if (root == null) return null;
+            try
+            {
+                Type animType = ResolveType("UnityEngine.Animator");
+                if (animType == null) return null;
+                UnityEngine.Component animComp = GetComponentOn(root, animType, true, out object animObj);
+                if (IsNullOrDestroyed(animComp) || animObj == null) return null;
+
+                PropertyInfo isHumanProp = animType.GetProperty("isHuman", BindingFlags.Public | BindingFlags.Instance);
+                if (isHumanProp != null)
+                {
+                    object isHumanVal = isHumanProp.GetValue(animObj, null);
+                    if (isHumanVal is bool b && !b) return null;
+                }
+
+                MethodInfo getBone = null;
+                foreach (MethodInfo mi in animType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (mi.Name != "GetBoneTransform") continue;
+                    ParameterInfo[] ps = mi.GetParameters();
+                    if (ps.Length == 1 && ps[0].ParameterType.IsEnum)
+                    {
+                        getBone = mi;
+                        break;
+                    }
+                }
+                if (getBone == null) return null;
+                Type enumType = getBone.GetParameters()[0].ParameterType;
+                object boneArg = Enum.ToObject(enumType, humanBodyBoneId);
+                return getBone.Invoke(animObj, new[] { boneArg }) as Transform;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static List<object> GetComponentsInChildrenOn(UnityEngine.Component host, Type compType, bool includeInactive)
+        {
+            var list = new List<object>();
+            if (IsNullOrDestroyed(host) || compType == null) return list;
+            try
+            {
+#if IL2CPP
+                var il2Type = Il2CppInterop.Runtime.Il2CppType.From(compType, false);
+                if (il2Type == null) return list;
+                var arr = host.GetComponentsInChildren(il2Type, includeInactive);
+                if (arr == null) return list;
+                foreach (UnityEngine.Component raw in arr)
+                {
+                    if (raw == null) continue;
+                    if (compType == typeof(UnityEngine.Component))
+                    {
+                        list.Add(raw);
+                    }
+                    else
+                    {
+                        try { list.Add(Activator.CreateInstance(compType, new object[] { raw.Pointer }) ?? (object)raw); }
+                        catch { list.Add(raw); }
+                    }
+                }
+#else
+                UnityEngine.Component[] arr = host.GetComponentsInChildren(compType, includeInactive);
+                if (arr == null) return list;
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    if (arr[i] != null) list.Add(arr[i]);
+                }
+#endif
+            }
+            catch { }
+            return list;
+        }
+
+        private static MethodInfo FindMethodWithVector3Arg(Type type, string methodName, int preferredParamCount)
+        {
+            if (type == null || string.IsNullOrEmpty(methodName)) return null;
+            const BindingFlags flags =
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
+            MethodInfo fallback = null;
+            foreach (MethodInfo mi in type.GetMethods(flags))
+            {
+                if (!string.Equals(mi.Name, methodName, StringComparison.Ordinal)) continue;
+                ParameterInfo[] ps = mi.GetParameters();
+                bool hasVec3 = false;
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    if (ps[i].ParameterType == typeof(Vector3)) { hasVec3 = true; break; }
+                }
+                if (!hasVec3) continue;
+                if (preferredParamCount >= 0 && ps.Length == preferredParamCount) return mi;
+                if (fallback == null) fallback = mi;
+            }
+            return fallback;
+        }
+
+        private static MethodInfo FindBoolMethod(Type type, string methodName)
+        {
+            if (type == null || string.IsNullOrEmpty(methodName)) return null;
+            const BindingFlags flags =
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
+            foreach (MethodInfo mi in type.GetMethods(flags))
+            {
+                if (!string.Equals(mi.Name, methodName, StringComparison.Ordinal)) continue;
+                if (mi.ReturnType == typeof(bool) && mi.GetParameters().Length == 0) return mi;
+            }
+            return null;
+        }
+
+        private static bool BelongsToPlayerRoot(object instanceObj, SilentAimPin pin)
+        {
+            if (instanceObj == null || pin == null) return false;
+            UnityEngine.Component playerComp = pin.CachedPlayer;
+            if (IsNullOrDestroyed(playerComp)) return false;
+            if (ReferenceEquals(instanceObj, playerComp)) return true;
+            if (instanceObj is UnityEngine.Component comp && !IsNullOrDestroyed(comp))
+            {
+                try { return comp.transform.root == playerComp.transform.root; }
+                catch { return false; }
+            }
+            return false;
+        }
+
+        private static void SilentAimVec3Prefix(object __instance, MethodBase __originalMethod, object[] __args)
+        {
+            if (__originalMethod == null || __args == null || __args.Length == 0) return;
+            SilentAimPin activePin = null;
+            lock (_hookDispatchLock)
+            {
+                if (_silentAimVec3Dispatch.TryGetValue(__originalMethod, out List<SilentAimPin> bucket))
+                {
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        SilentAimPin candidate = bucket[i];
+                        if (candidate.HasTarget && BelongsToPlayerRoot(__instance, candidate))
+                        {
+                            activePin = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (activePin == null) return;
+
+            try
+            {
+                ParameterInfo[] ps = __originalMethod.GetParameters();
+                for (int i = 0; i < ps.Length && i < __args.Length; i++)
+                {
+                    if (ps[i].ParameterType == typeof(Vector3))
+                    {
+                        __args[i] = activePin.TargetPoint;
+                        if (i + 1 < ps.Length && i + 1 < __args.Length && ps[i + 1].ParameterType == typeof(bool))
+                        {
+                            __args[i + 1] = false; // disable hipfire precision scatter when applicable
+                        }
+                        Interlocked.Increment(ref activePin.RedirectCount);
+                        break;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void SilentAimAlignPostfix(object __instance, MethodBase __originalMethod, ref bool __result)
+        {
+            if (__originalMethod == null || __result) return;
+            lock (_hookDispatchLock)
+            {
+                if (_silentAimAlignDispatch.TryGetValue(__originalMethod, out List<SilentAimPin> bucket))
+                {
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        if (BelongsToPlayerRoot(__instance, bucket[i]))
+                        {
+                            __result = true;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        private string HandlePinSilentAim(Dictionary<string, object> p)
+        {
+            string id = GetString(p, "id");
+            string playerClass = GetString(p, "player_class");
+            string targetClass = GetString(p, "target_class");
+            string shooterClass = GetString(p, "shooter_class");
+            string shootMethod = GetString(p, "shoot_method");
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(playerClass) || string.IsNullOrEmpty(targetClass))
+                return ErrorJson("pin_silent_aim requires id, player_class, and target_class");
+            ConfigurePlayerTags(p);
+
+            Type playerType = ResolveType(playerClass);
+            if (playerType == null) return ErrorJson("type not found: " + playerClass);
+            Type targetType = ResolveType(targetClass);
+            if (targetType == null) return ErrorJson("type not found: " + targetClass);
+
+            Type requireActiveType = null;
+            string requireActiveClass = GetString(p, "require_active_class");
+            if (!string.IsNullOrEmpty(requireActiveClass))
+            {
+                requireActiveType = ResolveType(requireActiveClass);
+                if (requireActiveType == null) return ErrorJson("type not found: " + requireActiveClass);
+            }
+
+            Type shooterType = !string.IsNullOrEmpty(shooterClass) ? ResolveType(shooterClass) : null;
+            if (!string.IsNullOrEmpty(shooterClass) && shooterType == null)
+                return ErrorJson("type not found: " + shooterClass);
+
+            string weaponClass = GetString(p, "weapon_class");
+            string weaponShootMethod = GetString(p, "weapon_shoot_method");
+            Type weaponType = !string.IsNullOrEmpty(weaponClass) ? ResolveType(weaponClass) : null;
+            if (!string.IsNullOrEmpty(weaponClass) && weaponType == null)
+                return ErrorJson("type not found: " + weaponClass);
+
+            string alignClass = GetString(p, "align_class");
+            string alignMethod = GetString(p, "align_method");
+            Type alignType = !string.IsNullOrEmpty(alignClass) ? ResolveType(alignClass) : null;
+            if (!string.IsNullOrEmpty(alignClass) && alignType == null)
+                return ErrorJson("type not found: " + alignClass);
+
+            string weakspotClass = GetString(p, "weakspot_class");
+            string weakspotWeightField = GetString(p, "weakspot_weight_field");
+            Type weakspotType = !string.IsNullOrEmpty(weakspotClass) ? ResolveType(weakspotClass) : null;
+            MemberBinding weakspotWeightMember = (weakspotType != null && !string.IsNullOrEmpty(weakspotWeightField))
+                ? GetMemberCached(weakspotType, weakspotWeightField)
+                : null;
+
+            var aliveChecks = new List<AliveCheckSpec>();
+            foreach (Dictionary<string, object> rawCheck in GetDictList(p, "alive_checks"))
+            {
+                string compClass = GetString(rawCheck, "component_class");
+                if (string.IsNullOrEmpty(compClass))
+                    return ErrorJson("alive_checks entry requires component_class");
+                Type compType = ResolveType(compClass);
+                if (compType == null) return ErrorJson("type not found: " + compClass);
+                string deadField = GetString(rawCheck, "dead_field");
+                string healthField = GetString(rawCheck, "health_field");
+                aliveChecks.Add(new AliveCheckSpec
+                {
+                    ComponentType = compType,
+                    DeadField = deadField,
+                    HealthField = healthField,
+                    DeadMember = !string.IsNullOrEmpty(deadField) ? GetMemberCached(compType, deadField) : null,
+                    HealthMember = !string.IsNullOrEmpty(healthField) ? GetMemberCached(compType, healthField) : null
+                });
+            }
+
+            var vec3Targets = new List<MethodInfo>();
+            if (shooterType != null && !string.IsNullOrEmpty(shootMethod))
+            {
+                MethodInfo m = FindMethodWithVector3Arg(shooterType, shootMethod, 2)
+                    ?? FindMethodWithVector3Arg(shooterType, shootMethod, -1);
+                if (m != null) vec3Targets.Add(m);
+            }
+            if (weaponType != null && !string.IsNullOrEmpty(weaponShootMethod))
+            {
+                MethodInfo m = FindMethodWithVector3Arg(weaponType, weaponShootMethod, 1)
+                    ?? FindMethodWithVector3Arg(weaponType, weaponShootMethod, -1);
+                if (m != null && !vec3Targets.Contains(m)) vec3Targets.Add(m);
+            }
+            if (vec3Targets.Count == 0)
+                return ErrorJson("pin_silent_aim could not resolve any shoot method with a Vector3 aim parameter");
+
+            var alignTargets = new List<MethodInfo>();
+            if (alignType != null && !string.IsNullOrEmpty(alignMethod))
+            {
+                MethodInfo m = FindBoolMethod(alignType, alignMethod);
+                if (m != null) alignTargets.Add(m);
+            }
+
+            bool autoFire = GetBool(p, "auto_fire", false);
+            MethodInfo weaponShoot3 = weaponType != null ? FindMethodWithVector3Arg(weaponType, "Shoot", 3) : null;
+            MethodInfo shooterShoot2 = shooterType != null && !string.IsNullOrEmpty(shootMethod)
+                ? FindMethodWithVector3Arg(shooterType, shootMethod, 2)
+                : null;
+
+            // Remove existing pin with the same id before re-registering.
+            RemoveSilentAimPin(id, out _, out _);
+
+            var pin = new SilentAimPin
+            {
+                Id = id,
+                PlayerType = playerType,
+                TargetType = targetType,
+                RequireActiveType = requireActiveType,
+                ShooterType = shooterType,
+                WeaponType = weaponType,
+                AlignType = alignType,
+                WeakspotType = weakspotType,
+                WeakspotWeightMember = weakspotWeightMember,
+                ColliderType = ResolveType("UnityEngine.Collider"),
+                AnimatorType = ResolveType("UnityEngine.Animator"),
+                AliveChecks = aliveChecks,
+                MaxRange = ClampFloat(GetFloat(p, "max_range", 120f), 2f, 5000f),
+                HeightOffset = ClampFloat(GetFloat(p, "height_offset", 1.3f), -10f, 50f),
+                IntervalMs = ClampLong(GetLong(p, "interval_ms", 60), 16, 1000),
+                AutoFire = autoFire,
+                AutoFireIntervalMs = ClampLong(GetLong(p, "auto_fire_interval_ms", 70), 25, 2000),
+                AutoFireWeaponField = GetString(p, "auto_fire_weapon_field"),
+                AutoFireAmmoField = GetString(p, "auto_fire_ammo_field"),
+                AutoFireCooldownField = GetString(p, "auto_fire_cooldown_field"),
+                AutoFireWeaponShoot3 = weaponShoot3,
+                AutoFireShooterShoot2 = shooterShoot2,
+                PatchedVec3Methods = vec3Targets,
+                PatchedAlignMethods = alignTargets
+            };
+
+            Harmony harmonyInstance;
+            var toPatchVec3 = new List<MethodInfo>();
+            var toPatchAlign = new List<MethodInfo>();
+            lock (_hookDispatchLock)
+            {
+                if (_harmony == null) _harmony = new Harmony(_harmonyId);
+                harmonyInstance = _harmony;
+                _activeHookServer = this;
+
+                foreach (MethodInfo m in vec3Targets)
+                {
+                    if (!_silentAimVec3Dispatch.TryGetValue(m, out List<SilentAimPin> bucket))
+                    {
+                        bucket = new List<SilentAimPin>();
+                        _silentAimVec3Dispatch[m] = bucket;
+                    }
+                    bucket.Add(pin);
+                    if (bucket.Count == 1) toPatchVec3.Add(m);
+                }
+
+                foreach (MethodInfo m in alignTargets)
+                {
+                    if (!_silentAimAlignDispatch.TryGetValue(m, out List<SilentAimPin> bucket))
+                    {
+                        bucket = new List<SilentAimPin>();
+                        _silentAimAlignDispatch[m] = bucket;
+                    }
+                    bucket.Add(pin);
+                    if (bucket.Count == 1) toPatchAlign.Add(m);
+                }
+            }
+
+            try
+            {
+                foreach (MethodInfo m in toPatchVec3)
+                    harmonyInstance.Patch(m, prefix: new HarmonyMethod(_silentAimVec3CallbackMethod));
+                foreach (MethodInfo m in toPatchAlign)
+                    harmonyInstance.Patch(m, postfix: new HarmonyMethod(_silentAimAlignCallbackMethod));
+            }
+            catch (Exception ex)
+            {
+                RemoveSilentAimPin(id, out _, out _);
+                return ErrorJson("Harmony silent_aim patch failed: " + ex.GetBaseException().Message);
+            }
+
+            lock (_pins)
+            {
+                _silentAims[id] = pin;
+                UpdateActivePinCountLocked();
+                _nextDueTickMs = 0;
+            }
+
+            return OkJson(new Dictionary<string, object>
+            {
+                { "id", id },
+                { "pinned", true },
+                { "patched_vec3_methods", vec3Targets.Count },
+                { "patched_align_methods", alignTargets.Count },
+                { "auto_fire", autoFire }
+            });
+        }
+
+        private bool RemoveSilentAimPin(string id, out long redirects, out long autoFires)
+        {
+            redirects = 0;
+            autoFires = 0;
+            SilentAimPin removed = null;
+            lock (_pins)
+            {
+                if (_silentAims.TryGetValue(id, out removed))
+                {
+                    _silentAims.Remove(id);
+                    UpdateActivePinCountLocked();
+                }
+            }
+            if (removed == null) return false;
+
+            removed.HasTarget = false;
+            redirects = Interlocked.Read(ref removed.RedirectCount);
+            autoFires = Interlocked.Read(ref removed.AutoFireCount);
+
+            Harmony harmonyInstance;
+            var toUnpatchVec3 = new List<MethodInfo>();
+            var toUnpatchAlign = new List<MethodInfo>();
+            lock (_hookDispatchLock)
+            {
+                harmonyInstance = _harmony;
+                foreach (MethodInfo m in removed.PatchedVec3Methods)
+                {
+                    if (_silentAimVec3Dispatch.TryGetValue(m, out List<SilentAimPin> bucket))
+                    {
+                        bucket.Remove(removed);
+                        if (bucket.Count == 0)
+                        {
+                            _silentAimVec3Dispatch.Remove(m);
+                            toUnpatchVec3.Add(m);
+                        }
+                    }
+                }
+                foreach (MethodInfo m in removed.PatchedAlignMethods)
+                {
+                    if (_silentAimAlignDispatch.TryGetValue(m, out List<SilentAimPin> bucket))
+                    {
+                        bucket.Remove(removed);
+                        if (bucket.Count == 0)
+                        {
+                            _silentAimAlignDispatch.Remove(m);
+                            toUnpatchAlign.Add(m);
+                        }
+                    }
+                }
+            }
+
+            if (harmonyInstance != null)
+            {
+                foreach (MethodInfo m in toUnpatchVec3)
+                {
+                    try { harmonyInstance.Unpatch(m, _silentAimVec3CallbackMethod); } catch { }
+                }
+                foreach (MethodInfo m in toUnpatchAlign)
+                {
+                    try { harmonyInstance.Unpatch(m, _silentAimAlignCallbackMethod); } catch { }
+                }
+            }
+            return true;
+        }
+
+        private string HandleUnpinSilentAim(Dictionary<string, object> p)
+        {
+            string id = GetString(p, "id");
+            if (string.IsNullOrEmpty(id)) return ErrorJson("unpin_silent_aim requires id");
+            bool removed = RemoveSilentAimPin(id, out long redirects, out long autoFires);
+            return OkJson(new Dictionary<string, object>
+            {
+                { "id", id },
+                { "unpinned", removed },
+                { "redirects", redirects },
+                { "auto_fires", autoFires }
+            });
+        }
+
+        private static bool IsIgnoredPropTarget(UnityEngine.Component tc)
+        {
+            if (IsNullOrDestroyed(tc)) return true;
+            try
+            {
+                string typeName = tc.GetType().Name;
+                if (typeName.EndsWith("Barrel", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private Vector3 ResolveSilentAimWeakpoint(SilentAimPin pin, UnityEngine.Component targetComp)
+        {
+            try
+            {
+                // 1. Explicit critical weakspot collider (damageMultiplier > 1.05), breaking ties by highest Y
+                //    so we never pick a ground-level foot hitbox on giantess characters.
+                if (pin.WeakspotType != null)
+                {
+                    List<object> receivers = GetComponentsInChildrenOn(targetComp, pin.WeakspotType, false);
+                    UnityEngine.Component bestCritRx = null;
+                    Vector3 bestCritPos = Vector3.zero;
+                    float bestCritWeight = 1.05f;
+                    float bestCritY = float.MinValue;
+                    for (int i = 0; i < receivers.Count; i++)
+                    {
+                        object rxObj = receivers[i];
+                        if (!(rxObj is UnityEngine.Component rxComp) || IsNullOrDestroyed(rxComp)) continue;
+                        if (!rxComp.gameObject.activeInHierarchy) continue;
+                        float weight = 1f;
+                        if (pin.WeakspotWeightMember != null && pin.WeakspotWeightMember.CanRead)
+                        {
+                            try { weight = Convert.ToSingle(pin.WeakspotWeightMember.Read(rxObj)); } catch { }
+                        }
+                        if (weight <= 1.05f) continue;
+                        Vector3 pos = TryReadColliderBounds(rxComp, pin.ColliderType, out Vector3 c, out _)
+                            ? c
+                            : rxComp.transform.position;
+                        if (weight > bestCritWeight + 0.01f ||
+                            (Math.Abs(weight - bestCritWeight) <= 0.01f && pos.y > bestCritY))
+                        {
+                            bestCritWeight = weight;
+                            bestCritY = pos.y;
+                            bestCritRx = rxComp;
+                            bestCritPos = pos;
+                        }
+                    }
+                    if (bestCritRx != null) return bestCritPos;
+                }
+
+                // 2. Humanoid Head / Neck / UpperChest bone (always aims at upper body/head, never feet)
+                Transform headBone = ResolveHumanoidBone(targetComp.transform, 10)
+                    ?? ResolveHumanoidBone(targetComp.transform, 9)
+                    ?? ResolveHumanoidBone(targetComp.transform, 54)
+                    ?? ResolveHumanoidBone(targetComp.transform, 8);
+                if (!IsNullOrDestroyed(headBone)) return headBone.position;
+
+                // 3. Highest-Y enabled non-trigger collider center (never ground pivot)
+                if (pin.ColliderType != null)
+                {
+                    List<object> cols = GetComponentsInChildrenOn(targetComp, pin.ColliderType, false);
+                    bool foundCol = false;
+                    float bestTopY = float.MinValue;
+                    Vector3 bestCenter = Vector3.zero;
+                    Vector3 bestExtents = Vector3.zero;
+                    for (int i = 0; i < cols.Count; i++)
+                    {
+                        if (!(cols[i] is UnityEngine.Component colComp) || IsNullOrDestroyed(colComp)) continue;
+                        if (TryReadColliderBounds(colComp, pin.ColliderType, out Vector3 c, out Vector3 ext))
+                        {
+                            float topY = c.y + ext.y;
+                            if (topY > bestTopY)
+                            {
+                                bestTopY = topY;
+                                bestCenter = c;
+                                bestExtents = ext;
+                                foundCol = true;
+                            }
+                        }
+                    }
+                    if (foundCol) return bestCenter + Vector3.up * (bestExtents.y * 0.45f);
+                }
+            }
+            catch { }
+
+            return targetComp.transform.position + Vector3.up * pin.HeightOffset;
+        }
+
+        private static bool TryReadColliderBounds(
+            UnityEngine.Component comp,
+            Type colliderType,
+            out Vector3 center,
+            out Vector3 extents)
+        {
+            center = Vector3.zero;
+            extents = Vector3.zero;
+            if (IsNullOrDestroyed(comp) || colliderType == null) return false;
+            try
+            {
+                UnityEngine.Component colComp = colliderType.IsInstanceOfType(comp)
+                    ? comp
+                    : GetComponentOn(comp, colliderType, false, out _);
+                if (IsNullOrDestroyed(colComp)) return false;
+
+                PropertyInfo enabledProp = colliderType.GetProperty("enabled", BindingFlags.Public | BindingFlags.Instance);
+                if (enabledProp != null && enabledProp.GetValue(colComp, null) is bool en && !en)
+                    return false;
+                PropertyInfo triggerProp = colliderType.GetProperty("isTrigger", BindingFlags.Public | BindingFlags.Instance);
+                if (triggerProp != null && triggerProp.GetValue(colComp, null) is bool tr && tr)
+                    return false;
+
+                PropertyInfo boundsProp = colliderType.GetProperty("bounds", BindingFlags.Public | BindingFlags.Instance);
+                if (boundsProp == null) return false;
+                object boundsVal = boundsProp.GetValue(colComp, null);
+                if (boundsVal == null) return false;
+
+                Type bt = boundsVal.GetType();
+                object cObj = bt.GetProperty("center", BindingFlags.Public | BindingFlags.Instance)?.GetValue(boundsVal, null);
+                object eObj = bt.GetProperty("extents", BindingFlags.Public | BindingFlags.Instance)?.GetValue(boundsVal, null);
+                if (cObj is Vector3 c && eObj is Vector3 e)
+                {
+                    center = c;
+                    extents = e;
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void TickSilentAim(SilentAimPin pin, long nowMs)
+        {
+            if (nowMs - pin.LastTickMs >= pin.IntervalMs)
+            {
+                pin.LastTickMs = nowMs;
+
+                if (!IsRequiredActivePresent(
+                    pin.RequireActiveType, ref pin.CachedRequireActive, ref pin.LastRequireActiveMissMs, nowMs))
+                {
+                    pin.HasTarget = false;
+                    pin.LockedEnemy = null;
+                    pin.CachedPlayer = null;
+                    return;
+                }
+
+                UnityEngine.Component playerComp = GetCachedActiveComponent(
+                    pin.PlayerType, ref pin.CachedPlayer, ref pin.LastPlayerMissMs, nowMs);
+                if (IsNullOrDestroyed(playerComp))
+                {
+                    pin.HasTarget = false;
+                    pin.LockedEnemy = null;
+                    return;
+                }
+
+                bool urgentRefresh = pin.LockedEnemy != null &&
+                    (IsNullOrDestroyed(pin.LockedEnemy) ||
+                     !pin.LockedEnemy.gameObject.activeInHierarchy ||
+                     !IsTargetAlive(pin.LockedEnemy, pin.AliveChecks));
+
+                ActiveComponentListCache enemyCache = GetCachedActiveComponents(
+                    pin.TargetType,
+                    urgentRefresh ? EnemyUrgentRefreshMs : EnemyScanIntervalMs,
+                    nowMs);
+
+                Vector3 origin = playerComp.transform.position + Vector3.up * 1.2f;
+                Transform playerRoot = playerComp.transform.root;
+                float maxSq = pin.MaxRange * pin.MaxRange;
+
+                bool currentValid = false;
+                float currentDist = float.MaxValue;
+                Vector3 currentPt = Vector3.zero;
+                if (!urgentRefresh && pin.LockedEnemy != null && pin.LockedEnemy.gameObject.activeInHierarchy)
+                {
+                    currentPt = ResolveSilentAimWeakpoint(pin, pin.LockedEnemy);
+                    float sq = (currentPt - origin).sqrMagnitude;
+                    if (sq <= maxSq)
+                    {
+                        currentValid = true;
+                        currentDist = Mathf.Sqrt(sq);
+                    }
+                }
+
+                UnityEngine.Component bestEnemy = null;
+                float bestSq = maxSq;
+                Vector3 bestPt = Vector3.zero;
+                List<ActiveComponentEntry> entries = enemyCache.Entries;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    ActiveComponentEntry e = entries[i];
+                    UnityEngine.Component tc = e.Component;
+                    if (IsNullOrDestroyed(tc)) continue;
+                    if (e.GameObject == null || !e.GameObject.activeInHierarchy) continue;
+                    if (e.Root == playerRoot || e.IsPlayerTag) continue;
+                    if (IsIgnoredPropTarget(tc)) continue;
+                    if (!IsTargetAlive(tc, pin.AliveChecks)) continue;
+
+                    Vector3 pt = ResolveSilentAimWeakpoint(pin, tc);
+                    float sq = (pt - origin).sqrMagnitude;
+                    if (sq < bestSq)
+                    {
+                        bestSq = sq;
+                        bestEnemy = tc;
+                        bestPt = pt;
+                    }
+                }
+
+                if (bestEnemy == null)
+                {
+                    pin.LockedEnemy = null;
+                    pin.HasTarget = false;
+                    return;
+                }
+
+                float bestDist = Mathf.Sqrt(bestSq);
+                if (currentValid && bestEnemy != pin.LockedEnemy && (bestDist + 2.5f) >= currentDist)
+                {
+                    pin.TargetPoint = currentPt;
+                    pin.LockedDistance = currentDist;
+                    pin.HasTarget = true;
+                }
+                else
+                {
+                    pin.LockedEnemy = bestEnemy;
+                    pin.TargetPoint = bestPt;
+                    pin.LockedDistance = bestDist;
+                    pin.HasTarget = true;
+                }
+            }
+
+            // Optional AutoFire against locked weakpoint
+            if (!pin.AutoFire || !pin.HasTarget) return;
+            if (nowMs - pin.LastAutoFireMs < pin.AutoFireIntervalMs) return;
+            UnityEngine.Component player = pin.CachedPlayer;
+            if (IsNullOrDestroyed(player)) return;
+
+            UnityEngine.Component shooterComp = pin.ShooterType != null
+                ? GetCachedActiveComponent(pin.ShooterType, ref pin.CachedShooter, ref pin.LastShooterMissMs, nowMs)
+                : null;
+
+            object weaponObj = null;
+            if (shooterComp != null && !string.IsNullOrEmpty(pin.AutoFireWeaponField))
+            {
+                try
+                {
+                    object cur = shooterComp;
+                    string[] segs = pin.AutoFireWeaponField.Split('.');
+                    for (int s = 0; s < segs.Length && cur != null; s++)
+                    {
+                        MemberBinding mb = GetMemberCached(cur.GetType(), segs[s]);
+                        if (mb == null || !mb.CanRead) { cur = null; break; }
+                        cur = mb.Read(cur);
+                    }
+                    weaponObj = cur;
+                }
+                catch { }
+            }
+
+            if (weaponObj != null && !IsNullOrDestroyed(weaponObj))
+            {
+                try
+                {
+                    Type wt = weaponObj.GetType();
+                    if (!string.IsNullOrEmpty(pin.AutoFireAmmoField))
+                    {
+                        MemberBinding ammoM = GetMemberCached(wt, pin.AutoFireAmmoField);
+                        if (ammoM != null && ammoM.CanRead && ammoM.CanWrite)
+                        {
+                            int curAmmo = Convert.ToInt32(ammoM.Read(weaponObj));
+                            if (curAmmo <= 0) ammoM.Write(weaponObj, ConvertToType(30, ammoM.MemberType));
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(pin.AutoFireCooldownField))
+                    {
+                        MemberBinding cdM = GetMemberCached(wt, pin.AutoFireCooldownField);
+                        if (cdM != null && cdM.CanWrite)
+                            cdM.Write(weaponObj, ConvertToType(0f, cdM.MemberType));
+                    }
+
+                    MethodInfo m3 = pin.AutoFireWeaponShoot3 ?? FindMethodWithVector3Arg(wt, "Shoot", 3);
+                    if (m3 != null)
+                    {
+                        pin.LastAutoFireMs = nowMs;
+                        m3.Invoke(weaponObj, new object[] { pin.TargetPoint, player.transform, null });
+                        Interlocked.Increment(ref pin.AutoFireCount);
+                        return;
+                    }
+                }
+                catch { }
+            }
+
+            if (shooterComp != null && pin.AutoFireShooterShoot2 != null)
+            {
+                try
+                {
+                    pin.LastAutoFireMs = nowMs;
+                    pin.AutoFireShooterShoot2.Invoke(shooterComp, new object[] { pin.TargetPoint, false });
+                    Interlocked.Increment(ref pin.AutoFireCount);
+                }
+                catch { }
+            }
         }
 
         private static void RestoreSpinNode(SpinBotPin pin)
@@ -1943,14 +2808,38 @@ namespace Nekod.UnityBridge
             float spin = (pin.RollSpeedDeg * elapsedSec) % 360f;
             try
             {
-                if (!pin.HasOriginalRotation)
+                if (pin.AnimatedBone)
                 {
-                    pin.OriginalRotation = pin.SpinLocal ? node.localRotation : node.rotation;
-                    pin.HasOriginalRotation = true;
+                    // Animator evaluates the live skeleton each frame before LateUpdate; compose relative to live bone rotation
+                    // so running/aiming animations remain intact and unpinning restores naturally on the next frame.
+                    Quaternion spinDelta = Quaternion.AngleAxis(spin, Vector3.up);
+                    if (pin.SpinLocal) node.localRotation = spinDelta * node.localRotation;
+                    else node.rotation = spinDelta * node.rotation;
+
+                    if (Math.Abs(pin.AntiAimPitchDeg) > 0.1f)
+                    {
+                        if (pin.HeadBoneOwnerId != ownerId || IsNullOrDestroyed(pin.HeadBone))
+                        {
+                            pin.HeadBone = ResolveTransformPath(playerTf, "@head");
+                            pin.HeadBoneOwnerId = pin.HeadBone != null ? ownerId : 0;
+                        }
+                        if (!IsNullOrDestroyed(pin.HeadBone))
+                        {
+                            pin.HeadBone.localRotation = pin.HeadBone.localRotation * Quaternion.Euler(pin.AntiAimPitchDeg, 0f, 0f);
+                        }
+                    }
                 }
-                Quaternion spun = Quaternion.AngleAxis(spin, Vector3.up) * pin.OriginalRotation;
-                if (pin.SpinLocal) node.localRotation = spun;
-                else node.rotation = spun;
+                else
+                {
+                    if (!pin.HasOriginalRotation)
+                    {
+                        pin.OriginalRotation = pin.SpinLocal ? node.localRotation : node.rotation;
+                        pin.HasOriginalRotation = true;
+                    }
+                    Quaternion spun = Quaternion.AngleAxis(spin, Vector3.up) * pin.OriginalRotation;
+                    if (pin.SpinLocal) node.localRotation = spun;
+                    else node.rotation = spun;
+                }
             }
             catch { }
         }
@@ -4249,6 +5138,8 @@ namespace Nekod.UnityBridge
                 {
                     _prefixDispatch.Clear();
                     _postfixDispatch.Clear();
+                    _silentAimVec3Dispatch.Clear();
+                    _silentAimAlignDispatch.Clear();
                 }
                 harmonyToUnpatch = _harmony;
             }
@@ -4260,7 +5151,7 @@ namespace Nekod.UnityBridge
 
             lock (_pins)
             {
-                count = _pins.Count + _targetLocks.Count + _damageAuras.Count + _spinBots.Count
+                count = _pins.Count + _targetLocks.Count + _damageAuras.Count + _spinBots.Count + _silentAims.Count
                     + (hooksToRestore != null ? hooksToRestore.Count : 0);
                 locksToRelease = _targetLocks.Count > 0 ? new List<TargetLockPin>(_targetLocks.Values) : null;
                 spinsToRestore = _spinBots.Count > 0 ? new List<SpinBotPin>(_spinBots.Values) : null;
@@ -4268,6 +5159,7 @@ namespace Nekod.UnityBridge
                 _targetLocks.Clear();
                 _damageAuras.Clear();
                 _spinBots.Clear();
+                _silentAims.Clear();
                 Volatile.Write(ref _activePinCount, 0);
                 _nextDueTickMs = 0;
             }
@@ -5401,6 +6293,7 @@ namespace Nekod.UnityBridge
                 if (go == null || !go.activeInHierarchy) continue;
                 if (e.Root == playerRoot) continue;
                 if (e.IsPlayerTag) continue;
+                if (IsIgnoredPropTarget(tc)) continue;
 
                 float sqrDist = (e.Transform.position - playerPos).sqrMagnitude;
                 if (sqrDist > bestSqr) continue;
@@ -5408,15 +6301,26 @@ namespace Nekod.UnityBridge
                 if (!IsTargetAlive(tc, pin.AliveChecks)) continue;
 
                 Transform candidateTransform = e.Transform;
-                if (pin.ColliderType != null)
+                if (!enemyCache.ColliderTransforms.TryGetValue(e.InstanceId, out candidateTransform))
                 {
-                    if (!enemyCache.ColliderTransforms.TryGetValue(e.InstanceId, out candidateTransform))
+                    // Prefer humanoid Head/Neck/UpperChest bone Transform so camera lock aims at the
+                    // enemy's head/torso instead of ground-level root pivots (y=0) on giantess characters.
+                    candidateTransform = ResolveHumanoidBone(tc.transform, 10)
+                        ?? ResolveHumanoidBone(tc.transform, 9)
+                        ?? ResolveHumanoidBone(tc.transform, 54)
+                        ?? ResolveHumanoidBone(tc.transform, 8);
+                    if (candidateTransform == null && pin.ColliderType != null)
                     {
-                        candidateTransform = ResolveColliderTransform(tc, pin.ColliderType);
-                        enemyCache.ColliderTransforms[e.InstanceId] = candidateTransform;
+                        candidateTransform = ResolveHighestColliderTransform(tc, pin.ColliderType)
+                            ?? ResolveColliderTransform(tc, pin.ColliderType);
                     }
-                    if (candidateTransform == null) continue;
+                    else if (candidateTransform == null)
+                    {
+                        candidateTransform = e.Transform;
+                    }
+                    enemyCache.ColliderTransforms[e.InstanceId] = candidateTransform;
                 }
+                if (candidateTransform == null) continue;
 
                 bestSqr = sqrDist;
                 bestEnemy = tc;
@@ -5442,6 +6346,25 @@ namespace Nekod.UnityBridge
                 pin.CurrentLockedEnemy = null;
                 pin.CurrentLockedTransform = null;
             }
+        }
+
+        private static Transform ResolveHighestColliderTransform(UnityEngine.Component tc, Type colliderType)
+        {
+            List<object> cols = GetComponentsInChildrenOn(tc, colliderType, false);
+            Transform bestTf = null;
+            float bestY = float.MinValue;
+            for (int i = 0; i < cols.Count; i++)
+            {
+                if (!(cols[i] is UnityEngine.Component colComp) || IsNullOrDestroyed(colComp)) continue;
+                if (!TryReadColliderBounds(colComp, colliderType, out Vector3 c, out Vector3 ext)) continue;
+                float topY = c.y + ext.y;
+                if (topY > bestY)
+                {
+                    bestY = topY;
+                    bestTf = colComp.transform;
+                }
+            }
+            return bestTf;
         }
 
         private static Transform ResolveColliderTransform(UnityEngine.Component tc, Type colliderType)

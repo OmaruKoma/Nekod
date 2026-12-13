@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nekod_manifest::{FeatureControlType, RuntimeKind, TrainerManifest, validate_relative_path};
+use nekod_manifest::{
+    FeatureCategory, FeatureControlType, RuntimeKind, TrainerManifest, validate_relative_path,
+};
 use nekod_runtime_api::RuntimeError;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -108,6 +110,9 @@ struct StandaloneFeaturePlan {
     id: String,
     name: String,
     description: String,
+    category: String,
+    hud_label: String,
+    hud_tag: String,
     control_type: String,
     hotkey: String,
     default_value: f64,
@@ -126,8 +131,101 @@ struct StandaloneModPlan {
     mod_id: String,
     mod_name: String,
     mod_version: String,
+    game_name: String,
+    flavor_tag: String,
     default_menu_key: String,
     features: Vec<StandaloneFeaturePlan>,
+}
+
+fn feature_category_str(cat: FeatureCategory) -> &'static str {
+    match cat {
+        FeatureCategory::Player => "player",
+        FeatureCategory::Inventory => "inventory",
+        FeatureCategory::World => "world",
+        FeatureCategory::Time => "time",
+        FeatureCategory::Economy => "economy",
+        FeatureCategory::Camera => "camera",
+        FeatureCategory::Other => "other",
+    }
+}
+
+fn english_overlay_title(id: &str) -> String {
+    let mut out = String::new();
+    for seg in id.split(['-', '_', '.']) {
+        if seg.is_empty() {
+            continue;
+        }
+        let mut chars = seg.chars();
+        if let Some(first) = chars.next() {
+            for up in first.to_uppercase() {
+                out.push(up);
+            }
+            out.extend(chars);
+        }
+    }
+    if out.is_empty() {
+        "Module".to_owned()
+    } else {
+        out
+    }
+}
+
+fn resolve_hud_label_and_tag(feature_id: &str) -> (String, String) {
+    let mapped: Option<(&'static str, &'static str)> = match feature_id {
+        "god-mode" => Some(("GodMode", "Invincible")),
+        "infinite-ammo" => Some(("InfAmmo", "99/99")),
+        "no-recoil" => Some(("NoRecoil", "0-Spread")),
+        "infinite-stamina" => Some(("InfStamina", "Max")),
+        "infinite-grenades" => Some(("InfGrenades", "Max")),
+        "infinite-seiryoku-powerup" => Some(("PowerUp", "Seiryoku")),
+        "auto-lock-enemy" => Some(("AimLock", "Neck/Near")),
+        "auto-lock-ads" => Some(("ADSAimbot", "Neck/ADS")),
+        "auto-fire" => Some(("AutoFire", "Rapid Trigger")),
+        "spinbot-third-person" => Some(("SpinBot", "3rd-Person")),
+        "spinbot-armature" => Some(("SpinBot", "720° LateUpdate")),
+        "god-mode-hp" => Some(("GodMode", "99999 HP")),
+        "infinite-burst-boost" => Some(("InfBurst", "9999")),
+        "super-armor" => Some(("SuperArmor", "Unbreakable")),
+        "paralyze-guard" => Some(("ParaGuard", "Immune")),
+        "shot-guard" => Some(("ShotGuard", "Deflect")),
+        "undress-female" => Some(("Undress", "Female")),
+        "undress-male" => Some(("Undress", "Male")),
+        "uncensor-material-slot" => Some(("UncensorSlot", "Verified PNG")),
+        "playable-lily" => Some(("PlayableLily", "CharSwap")),
+        "lily-god-mode" => Some(("LilyGodMode", "Inf HP/MP")),
+        "lily-ex-combat-kit" => Some(("LilyEXKit", "EX/Homing")),
+        "lily-super-armor" => Some(("LilyArmor", "SuperArmor")),
+        "lily-active-bits" => Some(("LilyBits", "Funnels")),
+        "lily-move-speed" => Some(("LilySpeed", "")),
+        "reload-battle-now" => Some(("ReloadBattle", "")),
+        "lily-sword-mode" => Some(("SwordMode", "")),
+        "lily-gun-mode" => Some(("GunMode", "")),
+        "lily-multiple-homing" => Some(("MultiHoming", "")),
+        "lily-defence-homing" => Some(("DefHoming", "")),
+        "lily-lockon-all" => Some(("LockonAll", "")),
+        "lily-unique-gun" => Some(("LilyBeam", "UniqueG")),
+        "lily-unique-sword" => Some(("LilyNuke", "UniqueS")),
+        "refill-hp" => Some(("RefillHP", "")),
+        "costume-naked" => Some(("CostumeNaked", "")),
+        "costume-combat-heavy" => Some(("CostumeHeavy", "")),
+        "costume-swim1" => Some(("CostumeSwim", "")),
+        "time-pause" => Some(("FreezeTime", "Pause")),
+        "kill-aura" => Some(("KillAura", "35m Native")),
+        "debug-camera" => Some(("FreeCam", "Debug")),
+        "one-hit-kill" => Some(("OneHitKill", "99999")),
+        "full-auto-fire" => Some(("FullAuto", "Continuous")),
+        "no-move-slowdown" => Some(("NoSlowdown", "Walk/Fire")),
+        "rare-loot-finder" => Some(("RareLoot", "5.0x Score")),
+        "damage-multiplier" => Some(("DamageMult", "")),
+        "move-speed" => Some(("MoveSpeed", "")),
+        "reload-speed" => Some(("FastReload", "")),
+        "game-speed" => Some(("GameSpeed", "")),
+        _ => None,
+    };
+    match mapped {
+        Some((label, tag)) => (label.to_owned(), tag.to_owned()),
+        None => (english_overlay_title(feature_id), String::new()),
+    }
 }
 
 fn control_type_str(ct: FeatureControlType) -> &'static str {
@@ -762,6 +860,8 @@ fn translate_unity_binding(
             spin_node_path,
             spin_local,
             late_update,
+            animated_bone,
+            anti_aim_pitch,
             roll_field,
             roll_speed_deg,
             orbit_radius,
@@ -794,6 +894,12 @@ fn translate_unity_binding(
             }
             pin_map.insert("spin_local".to_owned(), json!(spin_local));
             pin_map.insert("late_update".to_owned(), json!(late_update));
+            if let Some(anim_bone) = animated_bone {
+                pin_map.insert("animated_bone".to_owned(), json!(anim_bone));
+            }
+            if anti_aim_pitch.abs() > 0.01 {
+                pin_map.insert("anti_aim_pitch".to_owned(), json!(anti_aim_pitch));
+            }
             pin_map.insert("roll_speed_deg".to_owned(), json!(roll_speed_deg));
             pin_map.insert("orbit_radius".to_owned(), json!(orbit_radius));
             pin_map.insert("orbit_speed_deg".to_owned(), json!(orbit_speed_deg));
@@ -812,6 +918,109 @@ fn translate_unity_binding(
             });
             disable_calls.push(RpcCallPlan {
                 op: "unpin_spinbot".to_owned(),
+                params: json!({ "id": feature_id }),
+            });
+        }
+        UnityFeatureBinding::SilentAim {
+            feature_id,
+            player_class,
+            target_class,
+            require_active_class,
+            shooter_class,
+            shoot_method,
+            weapon_class,
+            weapon_shoot_method,
+            align_class,
+            align_method,
+            weakspot_class,
+            weakspot_weight_field,
+            alive_checks,
+            max_range,
+            height_offset,
+            interval_ms,
+            auto_fire,
+            auto_fire_interval_ms,
+            auto_fire_weapon_field,
+            auto_fire_ammo_field,
+            auto_fire_cooldown_field,
+            player_tags,
+        } => {
+            let mut pin_map = serde_json::Map::new();
+            pin_map.insert("id".to_owned(), json!(feature_id));
+            pin_map.insert("player_class".to_owned(), json!(player_class));
+            pin_map.insert("target_class".to_owned(), json!(target_class));
+            if let Some(req_cls) = require_active_class
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("require_active_class".to_owned(), json!(req_cls));
+            }
+            if let Some(sc) = shooter_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("shooter_class".to_owned(), json!(sc));
+            }
+            if let Some(sm) = shoot_method.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("shoot_method".to_owned(), json!(sm));
+            }
+            if let Some(wc) = weapon_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("weapon_class".to_owned(), json!(wc));
+            }
+            if let Some(wsm) = weapon_shoot_method
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("weapon_shoot_method".to_owned(), json!(wsm));
+            }
+            if let Some(ac) = align_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("align_class".to_owned(), json!(ac));
+            }
+            if let Some(am) = align_method.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("align_method".to_owned(), json!(am));
+            }
+            if let Some(wsc) = weakspot_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                pin_map.insert("weakspot_class".to_owned(), json!(wsc));
+            }
+            if let Some(wswf) = weakspot_weight_field
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("weakspot_weight_field".to_owned(), json!(wswf));
+            }
+            pin_map.insert("alive_checks".to_owned(), json!(alive_checks));
+            pin_map.insert("max_range".to_owned(), json!(max_range));
+            pin_map.insert("height_offset".to_owned(), json!(height_offset));
+            pin_map.insert("interval_ms".to_owned(), json!(interval_ms));
+            pin_map.insert("auto_fire".to_owned(), json!(auto_fire));
+            pin_map.insert(
+                "auto_fire_interval_ms".to_owned(),
+                json!(auto_fire_interval_ms),
+            );
+            if let Some(wf) = auto_fire_weapon_field
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("auto_fire_weapon_field".to_owned(), json!(wf));
+            }
+            if let Some(af) = auto_fire_ammo_field
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("auto_fire_ammo_field".to_owned(), json!(af));
+            }
+            if let Some(cf) = auto_fire_cooldown_field
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                pin_map.insert("auto_fire_cooldown_field".to_owned(), json!(cf));
+            }
+            if !player_tags.is_empty() {
+                pin_map.insert("player_tags".to_owned(), json!(player_tags));
+            }
+            enable_calls.push(RpcCallPlan {
+                op: "pin_silent_aim".to_owned(),
+                params: Value::Object(pin_map),
+            });
+            disable_calls.push(RpcCallPlan {
+                op: "unpin_silent_aim".to_owned(),
                 params: json!({ "id": feature_id }),
             });
         }
@@ -977,10 +1186,14 @@ fn translate_unity_binding(
         None => (1.0, 0.0, 10.0, 0.5),
     };
 
+    let (hud_label, hud_tag) = resolve_hud_label_and_tag(&feat_meta.id);
     Ok(StandaloneFeaturePlan {
         id: feat_meta.id.clone(),
         name: feat_meta.name.clone(),
         description: feat_meta.description.clone(),
+        category: feature_category_str(feat_meta.category).to_owned(),
+        hud_label,
+        hud_tag,
         control_type: control_type_str(feat_meta.control_type).to_owned(),
         hotkey,
         default_value,
@@ -1035,11 +1248,23 @@ fn generate_unity_standalone_project(
     }
 
     let mod_version = format_three_part_version(&req.manifest.version);
+    let game_name = if req.manifest.target_game.game_name.trim().is_empty() {
+        req.manifest.target_game.game_id.clone()
+    } else {
+        req.manifest.target_game.game_name.clone()
+    };
+    let flavor_tag = match target_kind {
+        StandaloneTargetKind::UnityMono => "MONO".to_owned(),
+        StandaloneTargetKind::UnityIl2cpp => "IL2CPP".to_owned(),
+        StandaloneTargetKind::UnrealUe4ss => unreachable!(),
+    };
     let plan = StandaloneModPlan {
         schema_version: "1.0.0".to_owned(),
         mod_id: req.manifest.id.clone(),
         mod_name: req.manifest.name.clone(),
         mod_version: mod_version.clone(),
+        game_name,
+        flavor_tag,
         default_menu_key: "Insert".to_owned(),
         features: plan_features,
     };
@@ -1182,6 +1407,10 @@ fn generate_unity_standalone_project(
       <HintPath>$(UnityInteropDir)\UnityEngine.IMGUIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule" Condition="'$(HasUnityImgui)'=='true' and Exists('$(UnityInteropDir)\UnityEngine.TextRenderingModule.dll')">
+      <HintPath>$(UnityInteropDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <ItemGroup Condition="'$(Configuration)'=='Release_Mono'">
@@ -1202,6 +1431,9 @@ fn generate_unity_standalone_project(
     <Reference Include="$(UnityManagedDir)\UnityEngine.IMGUIModule.dll" Condition="'$(HasUnityImgui)'=='true' and '$(UnityManagedDir)'!='' and Exists('$(UnityManagedDir)\UnityEngine.IMGUIModule.dll')">
       <Private>false</Private>
     </Reference>
+    <Reference Include="$(UnityManagedDir)\UnityEngine.TextRenderingModule.dll" Condition="'$(HasUnityImgui)'=='true' and '$(UnityManagedDir)'!='' and Exists('$(UnityManagedDir)\UnityEngine.TextRenderingModule.dll')">
+      <Private>false</Private>
+    </Reference>
     <Reference Include="$(UnityGameDir)\*_Data\Managed\UnityEngine.dll" Condition="'$(UnityManagedDir)'==''">
       <Private>false</Private>
     </Reference>
@@ -1209,6 +1441,9 @@ fn generate_unity_standalone_project(
       <Private>false</Private>
     </Reference>
     <Reference Include="$(UnityGameDir)\*_Data\Managed\UnityEngine.IMGUIModule.dll" Condition="'$(HasUnityImgui)'=='true' and '$(UnityManagedDir)'==''">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(UnityGameDir)\*_Data\Managed\UnityEngine.TextRenderingModule.dll" Condition="'$(HasUnityImgui)'=='true' and '$(UnityManagedDir)'==''">
       <Private>false</Private>
     </Reference>
   </ItemGroup>
@@ -1286,7 +1521,8 @@ fn unity_binding_id(b: &UnityFeatureBinding) -> &str {
         | UnityFeatureBinding::SetGameObjectActive { feature_id, .. }
         | UnityFeatureBinding::CopyField { feature_id, .. }
         | UnityFeatureBinding::ReplaceTextureMaterial { feature_id, .. }
-        | UnityFeatureBinding::HookSetField { feature_id, .. } => feature_id,
+        | UnityFeatureBinding::HookSetField { feature_id, .. }
+        | UnityFeatureBinding::SilentAim { feature_id, .. } => feature_id,
     }
 }
 
@@ -2432,6 +2668,10 @@ mod tests {
         assert!(plan_str.contains("nekod_assets/assets/lily.png"));
         assert!(plan_str.contains("pin_method_hook"));
         assert!(plan_str.contains("Alt+1"));
+        assert!(plan_str.contains("\"game_name\": \"Sample RPG\""));
+        assert!(plan_str.contains("\"flavor_tag\": \"IL2CPP\""));
+        assert!(plan_str.contains("\"hud_label\": \"MoveSpeed\""));
+        assert!(plan_str.contains("\"category\": \""));
 
         let csproj = String::from_utf8(
             proj.files
@@ -2444,6 +2684,7 @@ mod tests {
         .unwrap();
         assert!(csproj.contains("<LogicalName>nekod_assets/assets/lily.png</LogicalName>"));
         assert!(csproj.contains("Release_IL2CPP"));
+        assert!(csproj.contains("UnityEngine.TextRenderingModule.dll"));
 
         let host_cs = String::from_utf8(
             proj.files

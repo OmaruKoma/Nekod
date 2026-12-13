@@ -181,6 +181,22 @@ fn default_spin_interval_ms() -> u64 {
     16
 }
 
+fn default_silent_aim_range() -> f64 {
+    120.0
+}
+
+fn default_silent_aim_height() -> f64 {
+    1.3
+}
+
+fn default_silent_aim_interval_ms() -> u64 {
+    60
+}
+
+fn default_auto_fire_interval_ms() -> u64 {
+    70
+}
+
 /// Single field write executed inside a lifecycle method hook (`HookSetField`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -328,6 +344,10 @@ pub enum UnityFeatureBinding {
         #[serde(default = "default_true")]
         late_update: bool,
         #[serde(default)]
+        animated_bone: Option<bool>,
+        #[serde(default)]
+        anti_aim_pitch: f64,
+        #[serde(default)]
         roll_field: Option<String>,
         #[serde(default = "default_spin_roll_speed")]
         roll_speed_deg: f64,
@@ -401,6 +421,49 @@ pub enum UnityFeatureBinding {
         apply_immediately: bool,
         writes: Vec<UnityHookFieldWrite>,
     },
+    SilentAim {
+        feature_id: String,
+        player_class: String,
+        target_class: String,
+        #[serde(default)]
+        require_active_class: Option<String>,
+        #[serde(default)]
+        shooter_class: Option<String>,
+        #[serde(default)]
+        shoot_method: Option<String>,
+        #[serde(default)]
+        weapon_class: Option<String>,
+        #[serde(default)]
+        weapon_shoot_method: Option<String>,
+        #[serde(default)]
+        align_class: Option<String>,
+        #[serde(default)]
+        align_method: Option<String>,
+        #[serde(default)]
+        weakspot_class: Option<String>,
+        #[serde(default)]
+        weakspot_weight_field: Option<String>,
+        #[serde(default)]
+        alive_checks: Vec<UnityAliveCheck>,
+        #[serde(default = "default_silent_aim_range")]
+        max_range: f64,
+        #[serde(default = "default_silent_aim_height")]
+        height_offset: f64,
+        #[serde(default = "default_silent_aim_interval_ms")]
+        interval_ms: u64,
+        #[serde(default)]
+        auto_fire: bool,
+        #[serde(default = "default_auto_fire_interval_ms")]
+        auto_fire_interval_ms: u64,
+        #[serde(default)]
+        auto_fire_weapon_field: Option<String>,
+        #[serde(default)]
+        auto_fire_ammo_field: Option<String>,
+        #[serde(default)]
+        auto_fire_cooldown_field: Option<String>,
+        #[serde(default)]
+        player_tags: Vec<String>,
+    },
 }
 
 pub(crate) fn build_invoke_method_call(
@@ -433,7 +496,8 @@ impl UnityFeatureBinding {
             | Self::SetGameObjectActive { feature_id, .. }
             | Self::CopyField { feature_id, .. }
             | Self::ReplaceTextureMaterial { feature_id, .. }
-            | Self::HookSetField { feature_id, .. } => feature_id,
+            | Self::HookSetField { feature_id, .. }
+            | Self::SilentAim { feature_id, .. } => feature_id,
         }
     }
 }
@@ -735,6 +799,65 @@ impl UnityBridgeRuntime {
                     {
                         return Err(RuntimeError::InvalidPayload(format!(
                             "spin_bot feature '{feature_id}' alive_checks entry requires component_class"
+                        )));
+                    }
+                }
+                UnityFeatureBinding::SilentAim {
+                    feature_id,
+                    player_class,
+                    target_class,
+                    shooter_class,
+                    shoot_method,
+                    weapon_class,
+                    weapon_shoot_method,
+                    alive_checks,
+                    max_range,
+                    height_offset,
+                    interval_ms,
+                    auto_fire_interval_ms,
+                    ..
+                } => {
+                    if feature_id.trim().is_empty()
+                        || player_class.trim().is_empty()
+                        || target_class.trim().is_empty()
+                    {
+                        return Err(RuntimeError::InvalidPayload(format!(
+                            "silent_aim feature '{feature_id}' requires non-empty feature_id, player_class, and target_class"
+                        )));
+                    }
+                    let has_shooter_hook = shooter_class
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                        && shoot_method
+                            .as_deref()
+                            .is_some_and(|s| !s.trim().is_empty());
+                    let has_weapon_hook = weapon_class
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                        && weapon_shoot_method
+                            .as_deref()
+                            .is_some_and(|s| !s.trim().is_empty());
+                    if !has_shooter_hook && !has_weapon_hook {
+                        return Err(RuntimeError::InvalidPayload(format!(
+                            "silent_aim feature '{feature_id}' requires shooter_class+shoot_method or weapon_class+weapon_shoot_method"
+                        )));
+                    }
+                    if !max_range.is_finite()
+                        || *max_range <= 0.0
+                        || !height_offset.is_finite()
+                        || !(16..=1000).contains(interval_ms)
+                        || !(25..=2000).contains(auto_fire_interval_ms)
+                    {
+                        return Err(RuntimeError::InvalidPayload(format!(
+                            "silent_aim feature '{feature_id}' contains invalid numeric range or interval"
+                        )));
+                    }
+                    if alive_checks
+                        .iter()
+                        .any(|c| c.component_class.trim().is_empty())
+                    {
+                        return Err(RuntimeError::InvalidPayload(format!(
+                            "silent_aim feature '{feature_id}' alive_checks entry requires component_class"
                         )));
                     }
                 }
@@ -1099,11 +1222,18 @@ fn transform_numeric_value(
 
 fn map_bridge_rpc_error(err: RuntimeError) -> RuntimeError {
     if let RuntimeError::ExecutionFailed(msg) = &err {
+        if msg.contains("unsupported op: pin_silent_aim")
+            || msg.contains("unsupported op: unpin_silent_aim")
+        {
+            return RuntimeError::ExecutionFailed(
+                "companion NekodUnityBridge is outdated (missing SilentAim / AutoFire Harmony support); close the game and update NekodUnityBridge to v0.5.7".to_owned(),
+            );
+        }
         if msg.contains("unsupported op: pin_method_hook")
             || msg.contains("unsupported op: unpin_method_hook")
         {
             return RuntimeError::ExecutionFailed(
-                "companion NekodUnityBridge is outdated (missing HookSetField / Harmony method hook support); close the game and update NekodUnityBridge to v0.5.5".to_owned(),
+                "companion NekodUnityBridge is outdated (missing HookSetField / Harmony method hook support); close the game and update NekodUnityBridge to v0.5.7".to_owned(),
             );
         }
         if msg.contains("unsupported op: pin_spinbot")
@@ -1814,6 +1944,8 @@ impl RuntimeProvider for UnityBridgeRuntime {
                     spin_node_path,
                     spin_local,
                     late_update,
+                    animated_bone,
+                    anti_aim_pitch,
                     roll_field,
                     roll_speed_deg,
                     orbit_radius,
@@ -1857,6 +1989,12 @@ impl RuntimeProvider for UnityBridgeRuntime {
                     }
                     pin_map.insert("spin_local".to_owned(), json!(spin_local));
                     pin_map.insert("late_update".to_owned(), json!(late_update));
+                    if let Some(anim_bone) = animated_bone {
+                        pin_map.insert("animated_bone".to_owned(), json!(anim_bone));
+                    }
+                    if anti_aim_pitch.abs() > 0.01 {
+                        pin_map.insert("anti_aim_pitch".to_owned(), json!(anti_aim_pitch));
+                    }
                     pin_map.insert("roll_speed_deg".to_owned(), json!(roll_speed_deg));
                     pin_map.insert("orbit_radius".to_owned(), json!(orbit_radius));
                     pin_map.insert("orbit_speed_deg".to_owned(), json!(orbit_speed_deg));
@@ -1885,6 +2023,130 @@ impl RuntimeProvider for UnityBridgeRuntime {
                         vec![("unpin_spinbot", unpin_params)],
                         RollbackUpdate::RemoveFeature,
                         format!("Unity SpinBot '{}' disarmed", command.feature_id),
+                    )
+                }
+            }
+            (
+                UnityFeatureBinding::SilentAim {
+                    player_class,
+                    target_class,
+                    require_active_class,
+                    shooter_class,
+                    shoot_method,
+                    weapon_class,
+                    weapon_shoot_method,
+                    align_class,
+                    align_method,
+                    weakspot_class,
+                    weakspot_weight_field,
+                    alive_checks,
+                    max_range,
+                    height_offset,
+                    interval_ms,
+                    auto_fire,
+                    auto_fire_interval_ms,
+                    auto_fire_weapon_field,
+                    auto_fire_ammo_field,
+                    auto_fire_cooldown_field,
+                    player_tags,
+                    ..
+                },
+                FeatureValue::Toggle(enable),
+            ) => {
+                if use_http {
+                    return Err(RuntimeError::InvalidPayload(format!(
+                        "silent_aim feature '{}' requires standalone NekodUnityBridge (nekod_json_line_v1)",
+                        command.feature_id
+                    )));
+                }
+                let unpin_params = json!({ "id": command.feature_id });
+                if enable {
+                    let mut pin_map = serde_json::Map::new();
+                    pin_map.insert("id".to_owned(), json!(command.feature_id));
+                    pin_map.insert("player_class".to_owned(), json!(player_class));
+                    pin_map.insert("target_class".to_owned(), json!(target_class));
+                    if let Some(req_cls) = require_active_class
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("require_active_class".to_owned(), json!(req_cls));
+                    }
+                    if let Some(sc) = shooter_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("shooter_class".to_owned(), json!(sc));
+                    }
+                    if let Some(sm) = shoot_method.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("shoot_method".to_owned(), json!(sm));
+                    }
+                    if let Some(wc) = weapon_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("weapon_class".to_owned(), json!(wc));
+                    }
+                    if let Some(wsm) = weapon_shoot_method
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("weapon_shoot_method".to_owned(), json!(wsm));
+                    }
+                    if let Some(ac) = align_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("align_class".to_owned(), json!(ac));
+                    }
+                    if let Some(am) = align_method.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("align_method".to_owned(), json!(am));
+                    }
+                    if let Some(wsc) = weakspot_class.as_deref().filter(|s| !s.trim().is_empty()) {
+                        pin_map.insert("weakspot_class".to_owned(), json!(wsc));
+                    }
+                    if let Some(wswf) = weakspot_weight_field
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("weakspot_weight_field".to_owned(), json!(wswf));
+                    }
+                    pin_map.insert("alive_checks".to_owned(), json!(alive_checks));
+                    pin_map.insert("max_range".to_owned(), json!(max_range));
+                    pin_map.insert("height_offset".to_owned(), json!(height_offset));
+                    pin_map.insert("interval_ms".to_owned(), json!(interval_ms));
+                    pin_map.insert("auto_fire".to_owned(), json!(auto_fire));
+                    pin_map.insert(
+                        "auto_fire_interval_ms".to_owned(),
+                        json!(auto_fire_interval_ms),
+                    );
+                    if let Some(wf) = auto_fire_weapon_field
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("auto_fire_weapon_field".to_owned(), json!(wf));
+                    }
+                    if let Some(af) = auto_fire_ammo_field
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("auto_fire_ammo_field".to_owned(), json!(af));
+                    }
+                    if let Some(cf) = auto_fire_cooldown_field
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        pin_map.insert("auto_fire_cooldown_field".to_owned(), json!(cf));
+                    }
+                    if !player_tags.is_empty() {
+                        pin_map.insert("player_tags".to_owned(), json!(player_tags));
+                    }
+                    (
+                        vec![("pin_silent_aim", Value::Object(pin_map))],
+                        RollbackUpdate::Replace(vec![BridgeRpcRequest {
+                            token: auth_token.clone(),
+                            op: "unpin_silent_aim".to_owned(),
+                            params: unpin_params,
+                        }]),
+                        format!(
+                            "Unity SilentAim armed on '{target_class}' (range={max_range}m, auto_fire={auto_fire})"
+                        ),
+                    )
+                } else {
+                    (
+                        vec![("unpin_silent_aim", unpin_params)],
+                        RollbackUpdate::RemoveFeature,
+                        format!("Unity SilentAim '{}' disarmed", command.feature_id),
                     )
                 }
             }
@@ -4271,6 +4533,65 @@ mod tests {
         .expect("harmony hook & pre_steps payload deserializes");
         UnityBridgeRuntime::validate_payload(&payload)
             .expect("harmony hook & pre_steps payload validates cleanly");
+        assert_eq!(payload.features.len(), 2);
+    }
+
+    #[test]
+    fn unity_silent_aim_and_hips_spinbot_payload_validates() {
+        let payload: UnityBridgePayload = serde_json::from_value(serde_json::json!({
+            "schema_version": "1.0.0",
+            "flavor": "mono",
+            "loader": "bepinex_mono",
+            "host": "127.0.0.1",
+            "port": 19540,
+            "auto_discover_by_pid": true,
+            "features": [
+                {
+                    "kind": "spin_bot",
+                    "feature_id": "spinbot-hips",
+                    "player_class": "Invector.vCharacterController.vThirdPersonController",
+                    "spin_node_path": "@hips",
+                    "spin_local": false,
+                    "late_update": true,
+                    "animated_bone": true,
+                    "anti_aim_pitch": 65.0,
+                    "roll_speed_deg": 720.0,
+                    "orbit_radius": 0.0,
+                    "aim_at_target": false,
+                    "interval_ms": 16
+                },
+                {
+                    "kind": "silent_aim",
+                    "feature_id": "auto-fire-silent",
+                    "player_class": "Invector.vCharacterController.vThirdPersonController",
+                    "target_class": "Invector.vHealthController",
+                    "shooter_class": "Invector.vShooter.vShooterManager",
+                    "shoot_method": "Shoot",
+                    "weapon_class": "Invector.vShooter.vShooterWeaponBase",
+                    "weapon_shoot_method": "ShootBullet",
+                    "align_class": "Invector.vCharacterController.vShooterMeleeInput",
+                    "align_method": "IsAimAlignWithForward",
+                    "weakspot_class": "Invector.vCharacterController.vDamageReceiver",
+                    "weakspot_weight_field": "damageMultiplier",
+                    "alive_checks": [
+                        {
+                            "component_class": "Invector.vHealthController",
+                            "dead_field": "isDead",
+                            "health_field": "currentHealth"
+                        }
+                    ],
+                    "max_range": 140.0,
+                    "auto_fire": true,
+                    "auto_fire_interval_ms": 65,
+                    "auto_fire_weapon_field": "rWeapon",
+                    "auto_fire_ammo_field": "ammo",
+                    "auto_fire_cooldown_field": "_nextShootTime"
+                }
+            ]
+        }))
+        .expect("silent_aim & hips spinbot payload deserializes");
+        UnityBridgeRuntime::validate_payload(&payload)
+            .expect("silent_aim & hips spinbot payload validates cleanly");
         assert_eq!(payload.features.len(), 2);
     }
 }
