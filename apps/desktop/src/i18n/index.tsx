@@ -54,6 +54,9 @@ export interface TranslationMessages {
     soundOff: string;
     soundToggleAria: string;
     languageTitle: string;
+    themeSwitchToLight: string;
+    themeSwitchToDark: string;
+    themeToggleAria: string;
     minimize: string;
     minimizeAria: string;
     restore: string;
@@ -230,6 +233,19 @@ export interface TranslationMessages {
     installed: string;
     updating: string;
     revoked: string;
+    titleLabel: string;
+    remarkLabel: string;
+    editRemark: string;
+    remarkPlaceholder: string;
+    saveRemark: string;
+    cancelRemark: string;
+    windowTitleCaptured: string;
+    windowTitlePending: string;
+    refreshWindowTitle: string;
+    changeCoverTitle: string;
+    changeCoverBtn: string;
+    resetCoverBtn: string;
+    menuSectionAppearance: string;
   };
   store: {
     title: string;
@@ -319,6 +335,10 @@ export interface TranslationMessages {
     languageSection: string;
     languageLabel: string;
     languageDesc: string;
+    themeSection: string;
+    themeDesc: string;
+    themeDark: string;
+    themeLight: string;
     desktopBehavior: string;
     minimizeToTrayTitle: string;
     minimizeToTrayDesc: string;
@@ -478,6 +498,13 @@ export interface TranslationMessages {
     pickNmodTitle: string;
     pickNmodFolderTitle: string;
     pickCtTitle: string;
+    remarkSavedToast: (remark: string) => string;
+    remarkClearedToast: string;
+    windowTitleCapturedToast: (title: string) => string;
+    windowTitleNotFoundToast: string;
+    pickCoverTitle: string;
+    coverUpdatedToast: string;
+    coverResetToast: string;
   };
 }
 
@@ -497,6 +524,9 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       soundOff: "提示音：静音",
       soundToggleAria: "切换提示音",
       languageTitle: "切换界面语言",
+      themeSwitchToLight: "切换至浅色模式",
+      themeSwitchToDark: "切换至深色模式",
+      themeToggleAria: "切换明暗主题",
       minimize: "最小化",
       minimizeAria: "最小化窗口",
       restore: "还原窗口",
@@ -682,6 +712,19 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       installed: "已安装",
       updating: "更新中...",
       revoked: "已吊销",
+      titleLabel: "标题",
+      remarkLabel: "备注",
+      editRemark: "编辑游戏备注",
+      remarkPlaceholder: "输入自定义备注（留空则显示游戏标题）",
+      saveRemark: "保存备注",
+      cancelRemark: "取消",
+      windowTitleCaptured: "窗口标题",
+      windowTitlePending: "启动后自动获取窗口标题",
+      refreshWindowTitle: "重新抓取当前游戏窗口标题",
+      changeCoverTitle: "点击更换本地封面（缓存至 AppData，不修改游戏目录）",
+      changeCoverBtn: "更换本地封面",
+      resetCoverBtn: "恢复默认图标/封面",
+      menuSectionAppearance: "图标与封面",
     },
     store: {
       title: "在线 .nmod 模组商店",
@@ -727,7 +770,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame 或 D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "选择目录",
       chooseExe: "选择 .exe",
-      labelPlaceholder: "可选显示名称（留空则自动识别游戏名）",
+      labelPlaceholder: "备注（可选，留空则自动显示游戏启动后标题）",
       importing: "正在导入...",
       addToLibrary: "添加到游戏库",
       sec1TitlePrefix: "1. 导入本地",
@@ -772,6 +815,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       languageSection: "界面语言 / Language",
       languageLabel: "显示语言",
       languageDesc: "即时切换桌面端全部菜单、提示与错误说明（支持中文 / English / 日本語）。",
+      themeSection: "外观主题",
+      themeDesc: "在深色层级界面与浅色极简界面之间即时切换。",
+      themeDark: "深色",
+      themeLight: "浅色",
       desktopBehavior: "桌面端体验与托盘常驻",
       minimizeToTrayTitle: "关闭主窗口时最小化到系统托盘（推荐）",
       minimizeToTrayDesc:
@@ -794,7 +841,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame 或 D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "选择目录",
       chooseExe: "选择 .exe",
-      labelPlaceholder: "可选显示名称（留空则自动识别游戏名）",
+      labelPlaceholder: "备注（可选，留空则自动显示游戏启动后标题）",
       addFolderBtn: "添加目录",
       removeBtn: "移除",
       bridgesMatrixTitle: (n) => `内置伴生桥接版本矩阵 (${n})`,
@@ -815,7 +862,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame 或 D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "选择目录",
       chooseExe: "选择 .exe",
-      labelPlaceholder: "可选显示名称（留空则自动识别游戏名）",
+      labelPlaceholder: "备注（可选，留空则自动显示游戏启动后标题）",
       importing: "正在导入...",
       addToLibrary: "添加到游戏库",
       dropDefaultPreview: ".nmod / .zip / .ct / 文件夹",
@@ -945,6 +992,13 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pickNmodTitle: "选择 .nmod 模组归档包",
       pickNmodFolderTitle: "选择已解包的模组目录",
       pickCtTitle: "选择 Cheat Engine .CT 表格文件",
+      remarkSavedToast: (r) => `已保存备注「${r}」`,
+      remarkClearedToast: "已清除备注，恢复显示游戏标题",
+      windowTitleCapturedToast: (t) => `已获取窗口标题：${t}`,
+      windowTitleNotFoundToast: "暂未检测到游戏主窗口标题，请等游戏画面出现后重试",
+      pickCoverTitle: "选择本地游戏封面图片 (PNG / JPG / WEBP)",
+      coverUpdatedToast: "已更换游戏封面（缓存于 Nekod AppData）",
+      coverResetToast: "已恢复默认游戏图标/封面",
     },
   },
 
@@ -963,6 +1017,9 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       soundOff: "Sound FX: Muted",
       soundToggleAria: "Toggle sound effects",
       languageTitle: "Switch display language",
+      themeSwitchToLight: "Switch to light mode",
+      themeSwitchToDark: "Switch to dark mode",
+      themeToggleAria: "Toggle appearance theme",
       minimize: "Minimize",
       minimizeAria: "Minimize window",
       restore: "Restore window",
@@ -1157,6 +1214,19 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       installed: "Installed",
       updating: "Updating...",
       revoked: "Revoked",
+      titleLabel: "Title",
+      remarkLabel: "Remark",
+      editRemark: "Edit remark",
+      remarkPlaceholder: "Custom remark (leave blank to show game title)",
+      saveRemark: "Save remark",
+      cancelRemark: "Cancel",
+      windowTitleCaptured: "Window title",
+      windowTitlePending: "Auto-captures window title on launch",
+      refreshWindowTitle: "Re-capture live game window title",
+      changeCoverTitle: "Click to choose a local cover image (cached in AppData)",
+      changeCoverBtn: "Set Custom Cover",
+      resetCoverBtn: "Reset Default Icon/Cover",
+      menuSectionAppearance: "Cover & Icon",
     },
     store: {
       title: "Online .nmod Mod Store",
@@ -1204,7 +1274,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame or D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "Select Folder",
       chooseExe: "Select .exe",
-      labelPlaceholder: "Optional display title (auto-detected if empty)",
+      labelPlaceholder: "Remark (optional; auto-captures live title on launch if empty)",
       importing: "Adding...",
       addToLibrary: "Add to Library",
       sec1TitlePrefix: "1. Import Local",
@@ -1250,6 +1320,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       languageLabel: "Display Language",
       languageDesc:
         "Switch all desktop labels, menus, and diagnostics immediately (中文 / English / 日本語).",
+      themeSection: "Appearance",
+      themeDesc: "Switch between layered dark mode and calm light mode.",
+      themeDark: "Dark",
+      themeLight: "Light",
       desktopBehavior: "Desktop Experience & System Tray",
       minimizeToTrayTitle: "Minimize to system tray on close (Recommended)",
       minimizeToTrayDesc:
@@ -1273,7 +1347,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame or D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "Select Folder",
       chooseExe: "Select .exe",
-      labelPlaceholder: "Optional display title (auto-detected if empty)",
+      labelPlaceholder: "Remark (optional; auto-captures live title on launch if empty)",
       addFolderBtn: "Add Path",
       removeBtn: "Remove",
       bridgesMatrixTitle: (n) => `Built-in Companion Bridges (${n})`,
@@ -1294,7 +1368,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame or D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "Select Folder",
       chooseExe: "Select .exe",
-      labelPlaceholder: "Optional display title (auto-detected if empty)",
+      labelPlaceholder: "Remark (optional; auto-captures live title on launch if empty)",
       importing: "Importing...",
       addToLibrary: "Add to Library",
       dropDefaultPreview: ".nmod / .zip / .ct / Folder",
@@ -1428,6 +1502,13 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pickNmodTitle: "Select .nmod Package Archive",
       pickNmodFolderTitle: "Select Unpacked Mod Directory",
       pickCtTitle: "Select Cheat Engine .CT Table",
+      remarkSavedToast: (r) => `Saved remark "${r}"`,
+      remarkClearedToast: "Cleared remark; showing game title",
+      windowTitleCapturedToast: (t) => `Captured window title: ${t}`,
+      windowTitleNotFoundToast: "No main game window title detected yet; retry once in-game",
+      pickCoverTitle: "Select Game Cover Image (PNG / JPG / WEBP)",
+      coverUpdatedToast: "Updated custom cover (cached in Nekod AppData)",
+      coverResetToast: "Restored default game icon / cover",
     },
   },
 
@@ -1446,6 +1527,9 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       soundOff: "効果音: ミュート",
       soundToggleAria: "効果音を切り替え",
       languageTitle: "表示言語を切り替え",
+      themeSwitchToLight: "ライトモードに切り替え",
+      themeSwitchToDark: "ダークモードに切り替え",
+      themeToggleAria: "外観テーマを切り替え",
       minimize: "最小化",
       minimizeAria: "ウィンドウを最小化",
       restore: "元に戻す",
@@ -1635,6 +1719,19 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       installed: "導入済",
       updating: "更新中...",
       revoked: "失効",
+      titleLabel: "タイトル",
+      remarkLabel: "メモ",
+      editRemark: "メモを編集",
+      remarkPlaceholder: "カスタムメモを入力（空欄でゲームタイトル表示）",
+      saveRemark: "メモを保存",
+      cancelRemark: "キャンセル",
+      windowTitleCaptured: "ウィンドウタイトル",
+      windowTitlePending: "起動後にウィンドウタイトルを自動取得",
+      refreshWindowTitle: "実行中のゲームウィンドウタイトルを再取得",
+      changeCoverTitle: "クリックしてローカルカバー画像を設定（AppData にキャッシュ）",
+      changeCoverBtn: "ローカルカバーを設定",
+      resetCoverBtn: "既定のアイコン/カバーに戻す",
+      menuSectionAppearance: "カバーとアイコン",
     },
     store: {
       title: "オンライン .nmod ストア",
@@ -1680,7 +1777,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame または D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "フォルダ選択",
       chooseExe: ".exe 選択",
-      labelPlaceholder: "表示名（空欄なら自動認識）",
+      labelPlaceholder: "メモ（任意・空欄時はゲーム起動後のタイトルを表示）",
       importing: "追加中...",
       addToLibrary: "ライブラリに追加",
       sec1TitlePrefix: "1. ローカル",
@@ -1726,6 +1823,10 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       languageLabel: "インターフェース言語",
       languageDesc:
         "アプリ全体のラベル・メニュー・エラー通知を即時切り替えます（中文 / English / 日本語）。",
+      themeSection: "外観テーマ",
+      themeDesc: "ダークモードとライトモードを即時に切り替えます。",
+      themeDark: "ダーク",
+      themeLight: "ライト",
       desktopBehavior: "デスクトップ動作とタスクトレイ",
       minimizeToTrayTitle: "閉じるボタンでタスクトレイに最小化（推奨）",
       minimizeToTrayDesc:
@@ -1748,7 +1849,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame または D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "フォルダ選択",
       chooseExe: ".exe 選択",
-      labelPlaceholder: "表示名（空欄なら自動認識）",
+      labelPlaceholder: "メモ（任意・空欄時はゲーム起動後のタイトルを表示）",
       addFolderBtn: "追加",
       removeBtn: "削除",
       bridgesMatrixTitle: (n) => `内蔵コンパニオンブリッジ一覧 (${n})`,
@@ -1769,7 +1870,7 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pathPlaceholder: "D:\\Games\\MyGame または D:\\Games\\MyGame\\Game.exe",
       chooseFolder: "フォルダ選択",
       chooseExe: ".exe 選択",
-      labelPlaceholder: "表示名（空欄なら自動認識）",
+      labelPlaceholder: "メモ（任意・空欄時はゲーム起動後のタイトルを表示）",
       importing: "追加中...",
       addToLibrary: "ライブラリに追加",
       dropDefaultPreview: ".nmod / .zip / .ct / フォルダ",
@@ -1902,6 +2003,13 @@ const MESSAGES: Record<Locale, TranslationMessages> = {
       pickNmodTitle: ".nmod アーカイブを選択",
       pickNmodFolderTitle: "展開済み Mod フォルダを選択",
       pickCtTitle: "Cheat Engine .CT ファイルを選択",
+      remarkSavedToast: (r) => `メモ「${r}」を保存しました`,
+      remarkClearedToast: "メモを削除し、ゲームタイトル表示に戻しました",
+      windowTitleCapturedToast: (t) => `ウィンドウタイトルを取得しました：${t}`,
+      windowTitleNotFoundToast: "ゲームのメインウィンドウタイトルがまだ検出できません",
+      pickCoverTitle: "カバー画像を選択 (PNG / JPG / WEBP)",
+      coverUpdatedToast: "カスタムカバーを設定しました（AppData に保存）",
+      coverResetToast: "既定のアイコン / カバーに戻しました",
     },
   },
 };
@@ -2034,6 +2142,8 @@ export function translateRuntimeError(raw: string, locale: Locale): string {
     lower.includes("restore_texture_material") ||
     lower.includes("pin_method_hook") ||
     lower.includes("unpin_method_hook") ||
+    lower.includes("pin_silent_aim") ||
+    lower.includes("unpin_silent_aim") ||
     lower.includes("outdated") ||
     lower.includes("v0.3.0") ||
     lower.includes("v0.4.0") ||
@@ -2043,6 +2153,8 @@ export function translateRuntimeError(raw: string, locale: Locale): string {
     lower.includes("v0.5.3") ||
     lower.includes("v0.5.4") ||
     lower.includes("v0.5.5") ||
+    lower.includes("v0.5.6") ||
+    lower.includes("v0.5.7") ||
     lower.includes("v0.6.0") ||
     lower.includes("v0.7.0") ||
     lower.includes("v0.7.1") ||
@@ -2050,12 +2162,12 @@ export function translateRuntimeError(raw: string, locale: Locale): string {
     lower.includes("v0.7.3")
   ) {
     if (locale === "en-US") {
-      return "Companion bridge is outdated. Close the game and click Update Bridge (or Play & Inject) to upgrade to Unity v0.5.5 / UE4SS v0.7.3.";
+      return "Companion bridge is outdated. Close the game and click Update Bridge (or Play & Inject) to upgrade to Unity v0.5.7 / UE4SS v0.7.3.";
     }
     if (locale === "ja-JP") {
-      return "コンパニオンブリッジのバージョンが古いです。ゲームを終了し「ブリッジ更新」で最新版（Unity v0.5.5 / UE4SS v0.7.3）へ更新してください。";
+      return "コンパニオンブリッジのバージョンが古いです。ゲームを終了し「ブリッジ更新」で最新版（Unity v0.5.7 / UE4SS v0.7.3）へ更新してください。";
     }
-    return "伴生桥接版本过旧，请关闭游戏后点击右上角「更新伴生桥接」（或「启动游戏并注入」自动更新）升级到最新版（Unity v0.5.5 / UE4SS v0.7.3）。";
+    return "伴生桥接版本过旧，请关闭游戏后点击右上角「更新伴生桥接」（或「启动游戏并注入」自动更新）升级到最新版（Unity v0.5.7 / UE4SS v0.7.3）。";
   }
 
   if (

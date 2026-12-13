@@ -108,32 +108,33 @@ export function ImportCenterView({
 
   return (
     <div className="page-scroll">
-      <div className="page-inner stack" style={{ gap: 16 }}>
-        <div className="header-row" style={{ marginBottom: 0 }}>
-          <div className="row">
+      <div className="page-inner stack" style={{ gap: 24 }}>
+        <header className="page-header">
+          <div className="page-header-main">
             {hasSelectedGame && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onBackToWorkbench}
-              >
-                <ArrowLeft size={14} strokeWidth={1.5} />
-                <span>{m.importCenter.backToWorkbench}</span>
-              </button>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ marginLeft: -11 }}
+                  onClick={onBackToWorkbench}
+                >
+                  <ArrowLeft size={14} strokeWidth={1.5} />
+                  <span>{m.importCenter.backToWorkbench}</span>
+                </button>
+              </div>
             )}
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              {m.importCenter.title}
-            </h2>
+            <h2 className="page-display-title">{m.importCenter.title}</h2>
           </div>
           <span className="pill-badge accent">
             <UploadCloud size={12} strokeWidth={1.5} />
             <span>{m.importCenter.dropHintPill}</span>
           </span>
-        </div>
+        </header>
 
         {/* 0. Add Local Game */}
         <div className="surface-panel stack">
-          <div style={{ fontWeight: 600 }}>{m.importCenter.sec0Title}</div>
+          <div className="section-title">{m.importCenter.sec0Title}</div>
           <div className="muted">
             {m.importCenter.sec0DescPrefix} <span className="mono">.exe</span>
             {m.importCenter.sec0DescSuffix}
@@ -191,7 +192,7 @@ export function ImportCenterView({
 
         {/* 1. Import Local .nmod */}
         <div className="surface-panel stack">
-          <div style={{ fontWeight: 600 }}>
+          <div className="section-title">
             {m.importCenter.sec1TitlePrefix}{" "}
             <span className="mono">.nmod</span>{" "}
             {m.importCenter.sec1TitleMid}{" "}
@@ -252,7 +253,7 @@ export function ImportCenterView({
         {/* 2. Import Cheat Engine .CT */}
         <div className="surface-panel stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <div style={{ fontWeight: 600 }}>
+            <div className="section-title">
               {m.importCenter.sec2TitlePrefix}
               <span className="mono">.CT</span> {m.importCenter.sec2TitleSuffix}
             </div>
@@ -388,7 +389,7 @@ export function ImportCenterView({
                       style={{ color: "var(--warn)" }}
                     />
                   )}
-                  <span style={{ fontWeight: 500 }}>{ctReport.message}</span>
+                  <span style={{ fontWeight: 600 }}>{ctReport.message}</span>
                 </div>
                 {ctReport.imported && (
                   <button
@@ -412,7 +413,7 @@ export function ImportCenterView({
 
               {ctReport.converted_features.length > 0 && (
                 <div className="stack" style={{ gap: 4 }}>
-                  <div className="secondary" style={{ fontWeight: 500 }}>
+                  <div className="secondary" style={{ fontWeight: 600 }}>
                     {m.importCenter.convertedFeatures(
                       ctReport.converted_features.length,
                     )}
@@ -429,7 +430,7 @@ export function ImportCenterView({
 
               {ctReport.skipped_entries.length > 0 && (
                 <div className="stack" style={{ gap: 4 }}>
-                  <div className="secondary" style={{ fontWeight: 500 }}>
+                  <div className="secondary" style={{ fontWeight: 600 }}>
                     {m.importCenter.skippedEntries(
                       ctReport.skipped_entries.length,
                     )}
@@ -438,7 +439,7 @@ export function ImportCenterView({
                     <div key={idx} className="flat-row">
                       <div style={{ minWidth: 0 }}>
                         <div className="row">
-                          <span style={{ fontWeight: 500 }}>
+                          <span style={{ fontWeight: 600 }}>
                             {entry.description || m.importCenter.unnamedEntry}
                           </span>
                           <span className="tag unverified">
@@ -459,7 +460,7 @@ export function ImportCenterView({
 
         {/* 3. Register GameManifest JSON */}
         <div className="surface-panel stack">
-          <div style={{ fontWeight: 600 }}>{m.importCenter.sec3Title}</div>
+          <div className="section-title">{m.importCenter.sec3Title}</div>
           <textarea
             className="text-input mono"
             rows={5}

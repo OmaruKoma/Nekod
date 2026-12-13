@@ -1,11 +1,10 @@
 import {
   ArrowLeft,
   FolderOpen,
-  Languages,
-  Layers,
+  Moon,
   Play,
   Plus,
-  Shield,
+  Sun,
 } from "lucide-react";
 import type {
   CompanionBridgeCatalogEntry,
@@ -13,11 +12,12 @@ import type {
   SecurityPolicyConfig,
 } from "../api/nekod";
 import { LOCALE_OPTIONS, useI18n } from "../i18n";
-import { ENGINE_LABELS } from "../types/ui";
+import { ENGINE_LABELS, type ThemeMode } from "../types/ui";
 
 interface SettingsViewProps {
   hasSelectedGame: boolean;
   appVersion: string;
+  theme: ThemeMode;
   policy: SecurityPolicyConfig;
   minimizeToTray: boolean;
   autoAttachEnabled: boolean;
@@ -29,6 +29,7 @@ interface SettingsViewProps {
   bridgeCatalog: CompanionBridgeCatalogEntry[];
   busyAction: string | null;
   onBackToWorkbench: () => void;
+  onSetTheme: (theme: ThemeMode) => void;
   onTogglePolicy: (next: SecurityPolicyConfig) => void;
   onToggleMinimizeToTray: () => void;
   onToggleAutoAttach: () => void;
@@ -45,6 +46,7 @@ interface SettingsViewProps {
 export function SettingsView({
   hasSelectedGame,
   appVersion,
+  theme,
   policy,
   minimizeToTray,
   autoAttachEnabled,
@@ -56,6 +58,7 @@ export function SettingsView({
   bridgeCatalog,
   busyAction,
   onBackToWorkbench,
+  onSetTheme,
   onTogglePolicy,
   onToggleMinimizeToTray,
   onToggleAutoAttach,
@@ -72,40 +75,58 @@ export function SettingsView({
 
   return (
     <div className="page-scroll">
-      <div className="page-inner stack" style={{ gap: 16 }}>
-        <div className="header-row" style={{ marginBottom: 0 }}>
-          <div className="row">
+      <div className="page-inner stack" style={{ gap: 24 }}>
+        <header className="page-header">
+          <div className="page-header-main">
             {hasSelectedGame && (
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ marginLeft: -11 }}
+                  onClick={onBackToWorkbench}
+                >
+                  <ArrowLeft size={14} strokeWidth={1.5} />
+                  <span>{m.settings.backToWorkbench}</span>
+                </button>
+              </div>
+            )}
+            <h2 className="page-display-title">{m.settings.title}</h2>
+          </div>
+          <span className="muted mono">v{appVersion}</span>
+        </header>
+
+        {/* Appearance & Language */}
+        <div className="surface-panel stack" style={{ gap: 0 }}>
+          <div className="flat-row">
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="section-title">{m.settings.themeSection}</div>
+              <div className="muted">{m.settings.themeDesc}</div>
+            </div>
+
+            <div className="locale-selector" role="group" aria-label={m.settings.themeSection}>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onBackToWorkbench}
+                className={`locale-pill ${theme === "dark" ? "active" : ""}`}
+                onClick={() => onSetTheme("dark")}
               >
-                <ArrowLeft size={14} strokeWidth={1.5} />
-                <span>{m.settings.backToWorkbench}</span>
+                <Moon size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>{m.settings.themeDark}</span>
               </button>
-            )}
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              {m.settings.title}
-            </h2>
+              <button
+                type="button"
+                className={`locale-pill ${theme === "light" ? "active" : ""}`}
+                onClick={() => onSetTheme("light")}
+              >
+                <Sun size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>{m.settings.themeLight}</span>
+              </button>
+            </div>
           </div>
-          <span className="muted mono">Nekod Desktop v{appVersion}</span>
-        </div>
 
-        {/* Language Section */}
-        <div className="surface-panel stack">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div className="stack" style={{ gap: 2 }}>
-              <div className="row" style={{ gap: 6 }}>
-                <Languages
-                  size={15}
-                  strokeWidth={1.5}
-                  style={{ color: "var(--brand)" }}
-                />
-                <span style={{ fontWeight: 600 }}>
-                  {m.settings.languageSection}
-                </span>
-              </div>
+          <div className="flat-row">
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="section-title">{m.settings.languageSection}</div>
               <div className="muted">{m.settings.languageDesc}</div>
             </div>
 
@@ -126,7 +147,7 @@ export function SettingsView({
 
         {/* Desktop Behavior */}
         <div className="surface-panel stack">
-          <div style={{ fontWeight: 600 }}>{m.settings.desktopBehavior}</div>
+          <div className="section-title">{m.settings.desktopBehavior}</div>
 
           <label className="setting-toggle-row">
             <input
@@ -179,10 +200,7 @@ export function SettingsView({
 
         {/* Security Policy */}
         <div className="surface-panel stack">
-          <div className="row" style={{ gap: 6 }}>
-            <Shield size={15} strokeWidth={1.5} style={{ color: "var(--brand)" }} />
-            <span style={{ fontWeight: 600 }}>{m.settings.securitySection}</span>
-          </div>
+          <div className="section-title">{m.settings.securitySection}</div>
 
           <label className="setting-toggle-row">
             <input
@@ -221,7 +239,7 @@ export function SettingsView({
 
         {/* Custom Game Folders */}
         <div className="surface-panel stack">
-          <div style={{ fontWeight: 600 }}>{m.settings.customFoldersTitle}</div>
+          <div className="section-title">{m.settings.customFoldersTitle}</div>
           <div className="row">
             <input
               className="text-input mono"
@@ -269,7 +287,7 @@ export function SettingsView({
           {customPaths.map((cp) => (
             <div key={cp.path} className="flat-row">
               <div>
-                <div style={{ fontWeight: 500 }}>{cp.label ?? cp.path}</div>
+                <div style={{ fontWeight: 600 }}>{cp.label ?? cp.path}</div>
                 <div className="muted mono">{cp.path}</div>
               </div>
               <button
@@ -285,17 +303,14 @@ export function SettingsView({
 
         {/* Builtin Companion Bridges Overview */}
         <div className="surface-panel stack">
-          <div className="row" style={{ gap: 6 }}>
-            <Layers size={15} strokeWidth={1.5} />
-            <span style={{ fontWeight: 600 }}>
-              {m.settings.bridgesMatrixTitle(bridgeCatalog.length)}
-            </span>
+          <div className="section-title">
+            {m.settings.bridgesMatrixTitle(bridgeCatalog.length)}
           </div>
           {bridgeCatalog.map((b) => (
             <div key={b.id} className="flat-row">
               <div>
                 <div className="row">
-                  <span style={{ fontWeight: 500 }}>{b.display_name}</span>
+                  <span style={{ fontWeight: 600 }}>{b.display_name}</span>
                   <span className="mono muted">
                     {ENGINE_LABELS[b.engine]} · v{b.version}
                   </span>

@@ -38,6 +38,14 @@ export interface LibraryGameView {
   library_key: string;
   game: DetectedGame;
   trainer_count: number;
+  remark?: string | null;
+  window_title?: string | null;
+}
+
+export interface GameDisplayMeta {
+  library_key: string;
+  remark: string | null;
+  captured_title: string | null;
 }
 
 export interface PermissionDeclaration {
@@ -291,6 +299,8 @@ export interface GlobalHotkeyEvent {
 export interface GameArtwork {
   thumbnail_data_uri: string | null;
   header_data_uri: string | null;
+  has_custom_artwork?: boolean;
+  source_kind?: string | null;
 }
 
 export interface LaunchGameResult {
@@ -408,6 +418,10 @@ const tauriApi = {
   removeCustomGamePath: (path: string) =>
     invoke<CustomGamePathRecord[]>("remove_custom_game_path", { path }),
   listCustomGamePaths: () => invoke<CustomGamePathRecord[]>("list_custom_game_paths"),
+  setGameRemark: (libraryKey: string, remark: string | null) =>
+    invoke<GameDisplayMeta>("set_game_remark", { libraryKey, remark }),
+  captureGameWindowTitle: (libraryKey: string, pid: number) =>
+    invoke<GameDisplayMeta | null>("capture_game_window_title", { libraryKey, pid }),
   getSecurityPolicy: () => invoke<SecurityPolicyConfig>("get_security_policy"),
   updateSecurityPolicy: (policy: SecurityPolicyConfig) =>
     invoke<void>("update_security_policy", { policy }),
@@ -566,14 +580,37 @@ const tauriApi = {
     invoke<HudOverlayState>("sync_hud_overlay_state", { payload }),
   getHudOverlayState: () => invoke<HudOverlayState>("get_hud_overlay_state"),
   getGameArtwork: (
+    libraryKey: string | null,
     storeSource: string,
     storeAppId: string | null,
     installDir: string,
+    executablePath: string | null,
   ) =>
     invoke<GameArtwork>("get_game_artwork", {
+      libraryKey,
       storeSource,
       storeAppId,
       installDir,
+      executablePath,
+    }),
+  setGameCustomArtwork: (libraryKey: string, sourcePath: string) =>
+    invoke<GameArtwork>("set_game_custom_artwork", {
+      libraryKey,
+      sourcePath,
+    }),
+  clearGameCustomArtwork: (
+    libraryKey: string,
+    storeSource: string,
+    storeAppId: string | null,
+    installDir: string,
+    executablePath: string | null,
+  ) =>
+    invoke<GameArtwork>("clear_game_custom_artwork", {
+      libraryKey,
+      storeSource,
+      storeAppId,
+      installDir,
+      executablePath,
     }),
   launchGame: (
     storeSource: string,

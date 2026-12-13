@@ -85,18 +85,12 @@ export function ModStoreView({
 
   return (
     <div className="page-scroll">
-      <div className="page-inner stack" style={{ gap: 16 }}>
-        {/* Store Header Banner */}
-        <section className="store-hero">
-          <div style={{ flex: 1, minWidth: 260 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <Globe size={17} strokeWidth={1.5} style={{ color: "var(--brand)" }} />
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                {m.store.title}
-              </h2>
-              <span className="tag official">{m.store.badge}</span>
-            </div>
-            <p className="muted" style={{ margin: "6px 0 0" }}>
+      <div className="page-inner stack" style={{ gap: 24 }}>
+        {/* Frameless Editorial Header */}
+        <header className="page-header">
+          <div className="page-header-main">
+            <h2 className="page-display-title">{m.store.title}</h2>
+            <p className="page-subtitle">
               {m.store.subtitlePrefix}{" "}
               <span className="mono">OmaruKoma/Nekod-Mods</span>{" "}
               {m.store.subtitleMiddle}{" "}
@@ -119,7 +113,7 @@ export function ModStoreView({
               {busyAction === "sync" ? m.store.syncingAll : m.store.syncAll}
             </span>
           </button>
-        </section>
+        </header>
 
         {/* Updates Strip */}
         {updates.length > 0 && (
@@ -319,11 +313,11 @@ export function ModStoreView({
           <div className="drawer-body">
             {registrySources.map((s) => (
               <div key={s.source.repository_id} className="flat-row">
-                <div style={{ minWidth: 0 }}>
-                  <div className="row">
-                    <span style={{ fontWeight: 500 }}>
-                      {s.source.repository_id}
-                    </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row">
+                      <span style={{ fontWeight: 600 }}>
+                        {s.source.repository_id}
+                      </span>
                     <span className={trustTagClass(s.source.authoritative_trust_tier)}>
                       {trustLabel(s.source.authoritative_trust_tier, locale)}
                     </span>

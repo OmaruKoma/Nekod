@@ -25,27 +25,28 @@ export function LogsView({
 
   return (
     <div className="page-scroll">
-      <div className="page-inner stack" style={{ gap: 16 }}>
-        <div className="header-row" style={{ marginBottom: 0 }}>
-          <div className="row">
+      <div className="page-inner stack" style={{ gap: 24 }}>
+        <header className="page-header">
+          <div className="page-header-main">
             {hasSelectedGame && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onBackToWorkbench}
-              >
-                <ArrowLeft size={14} strokeWidth={1.5} />
-                <span>{m.logs.backToWorkbench}</span>
-              </button>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ marginLeft: -11 }}
+                  onClick={onBackToWorkbench}
+                >
+                  <ArrowLeft size={14} strokeWidth={1.5} />
+                  <span>{m.logs.backToWorkbench}</span>
+                </button>
+              </div>
             )}
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              {m.logs.title}
-            </h2>
+            <h2 className="page-display-title">{m.logs.title}</h2>
           </div>
           <div className="row">
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-outline btn-sm"
               onClick={onExportBundle}
             >
               {m.logs.exportBundle}
@@ -59,7 +60,7 @@ export function LogsView({
               <span>{m.logs.refresh}</span>
             </button>
           </div>
-        </div>
+        </header>
 
         {diagnosticBundle && (
           <div className="surface-panel stack">

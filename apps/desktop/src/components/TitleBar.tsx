@@ -8,9 +8,11 @@ import {
   Languages,
   Layers,
   Minus,
+  Moon,
   Settings,
   Sparkles,
   Square,
+  Sun,
   Terminal,
   Volume2,
   VolumeX,
@@ -19,7 +21,7 @@ import {
 import { isBrowserPreview } from "../api/nekod";
 import nekodIcon from "../assets/nekod-icon.png";
 import { LOCALE_OPTIONS, useI18n } from "../i18n";
-import type { NavTab } from "../types/ui";
+import type { NavTab, ThemeMode } from "../types/ui";
 
 interface TitleBarProps {
   appVersion: string;
@@ -30,9 +32,11 @@ interface TitleBarProps {
   hudOverlayEnabled: boolean;
   soundEnabled: boolean;
   minimizeToTray: boolean;
+  theme: ThemeMode;
   onSelectTab: (tab: NavTab) => void;
   onToggleHudOverlay: () => void;
   onToggleSound: () => void;
+  onToggleTheme: () => void;
   onOpenActiveGame: () => void;
 }
 
@@ -45,9 +49,11 @@ export function TitleBar({
   hudOverlayEnabled,
   soundEnabled,
   minimizeToTray,
+  theme,
   onSelectTab,
   onToggleHudOverlay,
   onToggleSound,
+  onToggleTheme,
   onOpenActiveGame,
 }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
@@ -172,16 +178,42 @@ export function TitleBar({
             type="button"
             className="live-session-chip"
             onClick={onOpenActiveGame}
-            title={m.titlebar.activeSessionTitle}
+            title={
+              activeGameTitle
+                ? `${activeGameTitle} · ${m.titlebar.activeModsSuffix(activeSessionCount)} (${m.titlebar.activeSessionTitle})`
+                : m.titlebar.activeSessionTitle
+            }
           >
             <span className="pulse-dot" />
             <Activity size={13} strokeWidth={1.5} aria-hidden="true" />
-            <span>
-              {activeGameTitle ? `${activeGameTitle} · ` : ""}
+            <span className="live-session-chip-text">
+              {activeGameTitle ? (
+                <span className="live-session-chip-game">
+                  {activeGameTitle} ·{" "}
+                </span>
+              ) : null}
               {m.titlebar.activeModsSuffix(activeSessionCount)}
             </span>
           </button>
         )}
+
+        <button
+          type="button"
+          className="titlebar-quick-btn icon-only"
+          onClick={onToggleTheme}
+          title={
+            theme === "dark"
+              ? m.titlebar.themeSwitchToLight
+              : m.titlebar.themeSwitchToDark
+          }
+          aria-label={m.titlebar.themeToggleAria}
+        >
+          {theme === "dark" ? (
+            <Sun size={14} strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <Moon size={14} strokeWidth={1.5} aria-hidden="true" />
+          )}
+        </button>
 
         <button
           type="button"

@@ -21,7 +21,9 @@ use nekod_manifest::{
 use nekod_permission_manager::{
     EvaluationOutcome, PermissionError, PermissionEvaluator, SecurityPolicyConfig, SqliteGrantStore,
 };
-use nekod_profile_manager::{CustomGamePathRecord, GameProfile, ProfileError, SqliteProfileStore};
+pub use nekod_profile_manager::{
+    CustomGamePathRecord, GameDisplayMeta, GameProfile, ProfileError, SqliteProfileStore,
+};
 use nekod_registry_client::{
     HttpTransport, IndexedTrainerRecord, RegistryError, RegistrySource, RegistrySourceState,
     RegistrySyncReport, ReqwestHttpTransport, SqliteRegistryCache, stage_verified_trainer_package,
@@ -81,6 +83,10 @@ pub struct LibraryGameView {
     pub library_key: String,
     pub game: DetectedGame,
     pub trainer_count: usize,
+    #[serde(default)]
+    pub remark: Option<String>,
+    #[serde(default)]
+    pub window_title: Option<String>,
 }
 
 /// Permission summary returned to the UI for transparent consent prompts.
@@ -516,6 +522,55 @@ impl NekodAppService {
         Ok(self.profiles.list_custom_game_paths()?)
     }
 
+    pub fn set_game_remark(
+        &self,
+        library_key: &str,
+        remark: Option<&str>,
+    ) -> Result<GameDisplayMeta, CoreError> {
+        let meta = self.profiles.set_game_remark(library_key, remark)?;
+        self.record_log(
+            "info",
+            "library",
+            format!(
+                "Updated remark for '{}' -> {:?}",
+                meta.library_key, meta.remark
+            ),
+        );
+        Ok(meta)
+    }
+
+    pub fn record_captured_window_title(
+        &self,
+        library_key: &str,
+        title: &str,
+    ) -> Result<Option<GameDisplayMeta>, CoreError> {
+        let cleaned = title.trim();
+        if cleaned.is_empty() {
+            return Ok(None);
+        }
+        if let Some(existing) = self.profiles.get_game_display_meta(library_key)?
+            && existing.captured_title.as_deref() == Some(cleaned)
+        {
+            return Ok(Some(existing));
+        }
+        let meta = self
+            .profiles
+            .set_captured_window_title(library_key, cleaned)?;
+        self.record_log(
+            "info",
+            "library",
+            format!(
+                "Captured live window title for '{}': '{}'",
+                meta.library_key, cleaned
+            ),
+        );
+        Ok(Some(meta))
+    }
+
+    pub fn list_game_display_meta(&self) -> Result<Vec<GameDisplayMeta>, CoreError> {
+        Ok(self.profiles.list_game_display_meta()?)
+    }
+
     pub fn list_custom_game_paths(&self) -> Result<Vec<CustomGamePathRecord>, CoreError> {
         Ok(self.profiles.list_custom_game_paths()?)
     }
@@ -575,6 +630,12 @@ impl NekodAppService {
         &self,
         games: &[DetectedGame],
     ) -> Result<Vec<LibraryGameView>, CoreError> {
+        let meta_map: std::collections::HashMap<String, GameDisplayMeta> = self
+            .profiles
+            .list_game_display_meta()?
+            .into_iter()
+            .map(|m| (m.library_key.clone(), m))
+            .collect();
         let mut views = Vec::with_capacity(games.len());
         for game in games {
             let trainer_count = if let Some(game_id) = &game.matched_game_id {
@@ -587,10 +648,13 @@ impl NekodAppService {
                 .clone()
                 .or_else(|| game.store_app_id.as_ref().map(|id| format!("steam:{id}")))
                 .unwrap_or_else(|| game.install_dir.clone());
+            let meta = meta_map.get(&library_key);
             views.push(LibraryGameView {
                 library_key,
                 game: game.clone(),
                 trainer_count,
+                remark: meta.and_then(|m| m.remark.clone()),
+                window_title: meta.and_then(|m| m.captured_title.clone()),
             });
         }
         Ok(views)

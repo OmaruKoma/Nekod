@@ -46,6 +46,14 @@ pub struct CustomGamePathRecord {
     pub label: Option<String>,
 }
 
+/// User remark and auto-captured live window title persisted per library game key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameDisplayMeta {
+    pub library_key: String,
+    pub remark: Option<String>,
+    pub captured_title: Option<String>,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ProfileError {
     #[error("profile not found for game '{0}'")]
@@ -114,6 +122,12 @@ impl SqliteProfileStore {
             CREATE TABLE IF NOT EXISTS app_settings (
                 key TEXT PRIMARY KEY,
                 value_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS game_display_meta (
+                library_key TEXT PRIMARY KEY,
+                remark TEXT,
+                captured_title TEXT,
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch())
             );
             ",
         )
@@ -222,6 +236,146 @@ impl SqliteProfileStore {
                 .map_err(|e| ProfileError::Storage(e.to_string())),
             None => Ok(None),
         }
+    }
+
+    pub fn list_game_display_meta(&self) -> Result<Vec<GameDisplayMeta>, ProfileError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| ProfileError::Storage("database mutex poisoned".to_owned()))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT library_key, remark, captured_title FROM game_display_meta ORDER BY library_key ASC",
+            )
+            .map_err(|e| ProfileError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(GameDisplayMeta {
+                    library_key: row.get(0)?,
+                    remark: row.get(1)?,
+                    captured_title: row.get(2)?,
+                })
+            })
+            .map_err(|e| ProfileError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ProfileError::Storage(e.to_string()))
+    }
+
+    pub fn get_game_display_meta(
+        &self,
+        library_key: &str,
+    ) -> Result<Option<GameDisplayMeta>, ProfileError> {
+        let key = library_key.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| ProfileError::Storage("database mutex poisoned".to_owned()))?;
+        conn.query_row(
+            "SELECT library_key, remark, captured_title FROM game_display_meta WHERE library_key = ?1",
+            params![key],
+            |row| {
+                Ok(GameDisplayMeta {
+                    library_key: row.get(0)?,
+                    remark: row.get(1)?,
+                    captured_title: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| ProfileError::Storage(e.to_string()))
+    }
+
+    pub fn set_game_remark(
+        &self,
+        library_key: &str,
+        remark: Option<&str>,
+    ) -> Result<GameDisplayMeta, ProfileError> {
+        let key = library_key.trim();
+        if key.is_empty() {
+            return Err(ProfileError::Storage(
+                "library_key cannot be empty".to_owned(),
+            ));
+        }
+        let cleaned = remark
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(120).collect::<String>());
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| ProfileError::Storage("database mutex poisoned".to_owned()))?;
+        conn.execute(
+            "INSERT INTO game_display_meta (library_key, remark, updated_at)
+             VALUES (?1, ?2, unixepoch())
+             ON CONFLICT(library_key) DO UPDATE SET
+                remark = excluded.remark,
+                updated_at = unixepoch()",
+            params![key, cleaned],
+        )
+        .map_err(|e| ProfileError::Storage(e.to_string()))?;
+        let captured_title: Option<String> = conn
+            .query_row(
+                "SELECT captured_title FROM game_display_meta WHERE library_key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ProfileError::Storage(e.to_string()))?
+            .flatten();
+        Ok(GameDisplayMeta {
+            library_key: key.to_owned(),
+            remark: cleaned,
+            captured_title,
+        })
+    }
+
+    pub fn set_captured_window_title(
+        &self,
+        library_key: &str,
+        title: &str,
+    ) -> Result<GameDisplayMeta, ProfileError> {
+        let key = library_key.trim();
+        if key.is_empty() {
+            return Err(ProfileError::Storage(
+                "library_key cannot be empty".to_owned(),
+            ));
+        }
+        let cleaned: String = title.trim().chars().take(180).collect();
+        if cleaned.is_empty() {
+            return Err(ProfileError::Storage(
+                "captured window title cannot be empty".to_owned(),
+            ));
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| ProfileError::Storage("database mutex poisoned".to_owned()))?;
+        conn.execute(
+            "INSERT INTO game_display_meta (library_key, captured_title, updated_at)
+             VALUES (?1, ?2, unixepoch())
+             ON CONFLICT(library_key) DO UPDATE SET
+                captured_title = excluded.captured_title,
+                updated_at = unixepoch()",
+            params![key, cleaned],
+        )
+        .map_err(|e| ProfileError::Storage(e.to_string()))?;
+        let remark: Option<String> = conn
+            .query_row(
+                "SELECT remark FROM game_display_meta WHERE library_key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ProfileError::Storage(e.to_string()))?
+            .flatten();
+        Ok(GameDisplayMeta {
+            library_key: key.to_owned(),
+            remark,
+            captured_title: Some(cleaned),
+        })
     }
 }
 
@@ -342,5 +496,27 @@ mod tests {
         let paths = store.list_custom_game_paths().unwrap();
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].label.as_deref(), Some("Sample RPG"));
+
+        let meta = store
+            .set_game_remark("D:\\Games\\r1", Some("打巨人"))
+            .unwrap();
+        assert_eq!(meta.remark.as_deref(), Some("打巨人"));
+        assert_eq!(meta.captured_title, None);
+
+        let meta2 = store
+            .set_captured_window_title("D:\\Games\\r1", "Resistance to giantess")
+            .unwrap();
+        assert_eq!(meta2.remark.as_deref(), Some("打巨人"));
+        assert_eq!(
+            meta2.captured_title.as_deref(),
+            Some("Resistance to giantess")
+        );
+
+        let cleared = store.set_game_remark("D:\\Games\\r1", Some("   ")).unwrap();
+        assert_eq!(cleared.remark, None);
+        assert_eq!(
+            cleared.captured_title.as_deref(),
+            Some("Resistance to giantess")
+        );
     }
 }

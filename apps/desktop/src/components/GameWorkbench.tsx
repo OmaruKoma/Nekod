@@ -10,10 +10,12 @@ import {
   Download,
   FolderOpen,
   Globe,
+  ImagePlus,
   Keyboard,
   Layers,
   MoreHorizontal,
   Package,
+  Pencil,
   Play,
   Power,
   RefreshCw,
@@ -55,6 +57,7 @@ import {
   gameMonogram,
   inferInstallDirFromInput,
   normalizePathForCompare,
+  resolveGameDisplay,
   trustLabel,
   trustTagClass,
   type ActiveTrainerSession,
@@ -106,6 +109,10 @@ interface GameWorkbenchProps {
   onSelectTrainer: (trainerId: string) => void;
   onSelectPid: (pid: number) => void;
   onToggleFavorite: (gameKey: string) => void;
+  onSaveGameRemark: (libraryKey: string, remark: string | null) => void;
+  onRefreshWindowTitle: (libraryKey: string, pid: number) => void;
+  onPickCustomArtwork: (game: LibraryGameView) => void;
+  onClearCustomArtwork: (game: LibraryGameView) => void;
   onCopyInstallPath: (path: string) => void;
   onSetConfirmRemoveCustomGame: (val: boolean) => void;
   onRemoveCustomGameEntry: (path: string) => void;
@@ -193,6 +200,10 @@ export function GameWorkbench({
   onSelectTrainer,
   onSelectPid,
   onToggleFavorite,
+  onSaveGameRemark,
+  onRefreshWindowTitle,
+  onPickCustomArtwork,
+  onClearCustomArtwork,
   onCopyInstallPath,
   onSetConfirmRemoveCustomGame,
   onRemoveCustomGameEntry,
@@ -242,7 +253,15 @@ export function GameWorkbench({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
+  const [editingRemark, setEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState("");
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const remarkInputRef = useRef<HTMLInputElement | null>(null);
+
+  const gameDisplay = useMemo(
+    () => resolveGameDisplay(selectedGame),
+    [selectedGame],
+  );
 
   // Reset transient UI state when switching games or trainers
   useEffect(() => {
@@ -253,7 +272,27 @@ export function GameWorkbench({
   useEffect(() => {
     setMoreMenuOpen(false);
     setDetailsOpen(false);
+    setEditingRemark(false);
+    setRemarkDraft(selectedGame.remark ?? "");
   }, [selectedGame.library_key]);
+
+  useEffect(() => {
+    if (editingRemark) {
+      remarkInputRef.current?.focus();
+      remarkInputRef.current?.select();
+    }
+  }, [editingRemark]);
+
+  function beginEditRemark() {
+    setRemarkDraft(selectedGame.remark ?? "");
+    setEditingRemark(true);
+  }
+
+  function commitEditRemark() {
+    const cleaned = remarkDraft.trim();
+    onSaveGameRemark(selectedGame.library_key, cleaned || null);
+    setEditingRemark(false);
+  }
 
   // Close More popover on outside click or Escape
   useEffect(() => {
@@ -448,45 +487,162 @@ export function GameWorkbench({
         {/* Row 1: Game Identity + Primary & Secondary CTA + More Popover */}
         <div className="game-hero-row1">
           <div className="game-hero-identity">
-            <div className="hero-cover-badge" aria-hidden="true">
+            <button
+              type="button"
+              className="hero-cover-badge hero-cover-btn"
+              onClick={() => onPickCustomArtwork(selectedGame)}
+              title={m.workbench.changeCoverTitle}
+              aria-label={m.workbench.changeCoverBtn}
+            >
               {coverUri ? (
                 <img
                   className="hero-cover-img"
                   src={coverUri}
-                  alt={selectedGame.game.title}
+                  alt={gameDisplay.primary}
                 />
               ) : (
                 <span className="hero-cover-mono">
-                  {gameMonogram(selectedGame.game.title)}
+                  {gameMonogram(gameDisplay.primary)}
                 </span>
               )}
-            </div>
-            <h2 className="game-hero-title" title={selectedGame.game.title}>
-              {selectedGame.game.title}
-            </h2>
-            <button
-              type="button"
-              className={`fav-btn ${
-                favoriteKeys.has(selectedGame.library_key) ? "starred" : ""
-              }`}
-              onClick={() => onToggleFavorite(selectedGame.library_key)}
-              title={
-                favoriteKeys.has(selectedGame.library_key)
-                  ? m.workbench.unfavorite
-                  : m.workbench.favorite
-              }
-              aria-label={m.workbench.favorite}
-            >
-              <Star
-                size={14}
-                strokeWidth={1.5}
-                fill={
-                  favoriteKeys.has(selectedGame.library_key)
-                    ? "currentColor"
-                    : "none"
-                }
-              />
+              <span className="hero-cover-edit-overlay" aria-hidden="true">
+                <ImagePlus size={14} strokeWidth={1.75} />
+              </span>
             </button>
+            <div className="hero-identity-text">
+              {editingRemark ? (
+                <div className="hero-remark-editor">
+                  <input
+                    ref={remarkInputRef}
+                    className="text-input hero-remark-input"
+                    value={remarkDraft}
+                    maxLength={120}
+                    placeholder={m.workbench.remarkPlaceholder}
+                    onChange={(e) => setRemarkDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitEditRemark();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEditingRemark(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn hero-remark-action-ok"
+                    onClick={commitEditRemark}
+                    title={m.workbench.saveRemark}
+                    aria-label={m.workbench.saveRemark}
+                  >
+                    <Check size={14} strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setEditingRemark(false)}
+                    title={m.workbench.cancelRemark}
+                    aria-label={m.workbench.cancelRemark}
+                  >
+                    <X size={14} strokeWidth={1.75} />
+                  </button>
+                </div>
+              ) : (
+                <div className="hero-title-line">
+                  <h2 className="game-hero-title" title={gameDisplay.primary}>
+                    {gameDisplay.primary}
+                  </h2>
+                  <button
+                    type="button"
+                    className="icon-btn hero-remark-btn"
+                    onClick={beginEditRemark}
+                    title={m.workbench.editRemark}
+                    aria-label={m.workbench.editRemark}
+                  >
+                    <Pencil size={13} strokeWidth={1.5} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`fav-btn ${
+                      favoriteKeys.has(selectedGame.library_key) ? "starred" : ""
+                    }`}
+                    onClick={() => onToggleFavorite(selectedGame.library_key)}
+                    title={
+                      favoriteKeys.has(selectedGame.library_key)
+                        ? m.workbench.unfavorite
+                        : m.workbench.favorite
+                    }
+                    aria-label={m.workbench.favorite}
+                  >
+                    <Star
+                      size={14}
+                      strokeWidth={1.5}
+                      fill={
+                        favoriteKeys.has(selectedGame.library_key)
+                          ? "currentColor"
+                          : "none"
+                      }
+                    />
+                  </button>
+                </div>
+              )}
+
+              <div className="hero-title-meta">
+                {gameDisplay.remark ? (
+                  <>
+                    <span className="hero-meta-tag remark">
+                      {m.workbench.remarkLabel}
+                    </span>
+                    <span className="meta-sep">·</span>
+                    <span
+                      className="hero-meta-origin"
+                      title={gameDisplay.title}
+                    >
+                      {m.workbench.titleLabel}: {gameDisplay.title}
+                    </span>
+                    {gameDisplay.hasCapturedTitle && (
+                      <span className="hero-meta-tag captured">
+                        {m.workbench.windowTitleCaptured}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className={`hero-meta-tag ${
+                        gameDisplay.hasCapturedTitle ? "captured" : ""
+                      }`}
+                    >
+                      {gameDisplay.hasCapturedTitle
+                        ? m.workbench.windowTitleCaptured
+                        : m.workbench.titleLabel}
+                    </span>
+                    {!gameDisplay.hasCapturedTitle && (
+                      <span className="hero-meta-hint">
+                        {m.workbench.windowTitlePending}
+                      </span>
+                    )}
+                  </>
+                )}
+                {runningProcs.length > 0 && (
+                  <button
+                    type="button"
+                    className="hero-meta-refresh"
+                    onClick={() =>
+                      onRefreshWindowTitle(
+                        selectedGame.library_key,
+                        selectedPid ?? runningProcs[0].pid,
+                      )
+                    }
+                    title={m.workbench.refreshWindowTitle}
+                    aria-label={m.workbench.refreshWindowTitle}
+                  >
+                    <RefreshCw size={11} strokeWidth={1.5} />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="hero-btn-row">
@@ -752,6 +908,35 @@ export function GameWorkbench({
                       <Check size={13} strokeWidth={1.5} className="popover-check" />
                     )}
                   </button>
+
+                  <div className="popover-divider" />
+                  <div className="popover-section-label">
+                    {m.workbench.menuSectionAppearance}
+                  </div>
+                  <button
+                    type="button"
+                    className="popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onPickCustomArtwork(selectedGame);
+                    }}
+                  >
+                    <ImagePlus size={14} strokeWidth={1.5} />
+                    <span>{m.workbench.changeCoverBtn}</span>
+                  </button>
+                  {selectedArtwork?.has_custom_artwork && (
+                    <button
+                      type="button"
+                      className="popover-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onClearCustomArtwork(selectedGame);
+                      }}
+                    >
+                      <RotateCcw size={14} strokeWidth={1.5} />
+                      <span>{m.workbench.resetCoverBtn}</span>
+                    </button>
+                  )}
 
                   {matchedCustomEntry && (
                     <>
@@ -1063,7 +1248,7 @@ export function GameWorkbench({
                 <div key={`${cand.mod_id}:${cand.version}`} className="flat-row">
                   <div style={{ minWidth: 0 }}>
                     <div className="row">
-                      <span style={{ fontWeight: 500 }}>{cand.name}</span>
+                      <span style={{ fontWeight: 600 }}>{cand.name}</span>
                       <span className="mono muted">v{cand.version}</span>
                       <span className="tag">{cand.mod_kind}</span>
                       <span className="tag official">
@@ -1683,7 +1868,7 @@ export function GameWorkbench({
                 <div className="flat-row">
                   <div>
                     <div className="row">
-                      <span style={{ fontWeight: 500 }}>
+                      <span style={{ fontWeight: 600 }}>
                         {bridgeStatus.loader_display_name}
                       </span>
                       <span
@@ -1763,7 +1948,7 @@ export function GameWorkbench({
                 <div className="flat-row">
                   <div>
                     <div className="row">
-                      <span style={{ fontWeight: 500 }}>
+                      <span style={{ fontWeight: 600 }}>
                         {bridgeStatus.matched_bridge.display_name}
                       </span>
                       <span className="mono muted">
@@ -1849,7 +2034,7 @@ export function GameWorkbench({
                     <div key={b.id} className="flat-row">
                       <div>
                         <div className="row">
-                          <span style={{ fontWeight: 500 }}>
+                          <span style={{ fontWeight: 600 }}>
                             {b.display_name}
                           </span>
                           <span className="mono muted">
@@ -2002,7 +2187,7 @@ export function GameWorkbench({
                     <div key={rec.record_id} className="flat-row">
                       <div>
                         <div className="row">
-                          <span style={{ fontWeight: 500 }}>{rec.mod_id}</span>
+                          <span style={{ fontWeight: 600 }}>{rec.mod_id}</span>
                           <span className="mono muted">v{rec.mod_version}</span>
                           <span className="tag">{rec.runtime_adapter}</span>
                           <span className="tag">{rec.status}</span>
@@ -2065,7 +2250,7 @@ export function GameWorkbench({
                     >
                       <div>
                         <div className="row">
-                          <span style={{ fontWeight: 500 }}>
+                          <span style={{ fontWeight: 600 }}>
                             {ct.trainer_id}
                           </span>
                           <span className="mono muted">

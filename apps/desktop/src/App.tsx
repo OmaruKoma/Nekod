@@ -10,6 +10,7 @@ import {
   DiagnosticEvent,
   FeatureCommand,
   GameArtwork,
+  GameDisplayMeta,
   GameEnvironmentProfile,
   GameProfile,
   HudOverlayFeatureItem,
@@ -43,16 +44,20 @@ import {
   HUD_OVERLAY_STORAGE_KEY,
   MINIMIZE_TO_TRAY_STORAGE_KEY,
   SOUND_STORAGE_KEY,
+  THEME_STORAGE_KEY,
   formatOverlayFeatureItem,
   formatRuntimeError,
   inferInstallDirFromInput,
   loadStoredBool,
   loadStoredFavorites,
+  loadStoredTheme,
   normalizePathForCompare,
+  resolveGameDisplay,
   type ActiveTrainerSession,
   type HudToast,
   type NavTab,
   type SidebarFilter,
+  type ThemeMode,
 } from "./types/ui";
 import { soundFx } from "./utils/sound";
 
@@ -102,6 +107,7 @@ export default function App() {
   const [minimizeToTray, setMinimizeToTray] = useState<boolean>(() =>
     loadStoredBool(MINIMIZE_TO_TRAY_STORAGE_KEY, true),
   );
+  const [theme, setTheme] = useState<ThemeMode>(() => loadStoredTheme());
   const [waitingLaunchGameKey, setWaitingLaunchGameKey] = useState<string | null>(
     null,
   );
@@ -331,14 +337,30 @@ export default function App() {
     pushHudToast(next ? mRef.current.app.trayOn : mRef.current.app.trayOff, "info");
   }
 
+  function applyTheme(next: ThemeMode) {
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore
+    }
+  }
+
+  function toggleTheme() {
+    applyTheme(theme === "dark" ? "light" : "dark");
+  }
+
   async function loadArtworksForLibrary(lib: LibraryGameView[]) {
     const results = await Promise.all(
       lib.map(async (entry) => {
         try {
           const art = await nekodApi.getGameArtwork(
+            entry.library_key,
             entry.game.store_source,
             entry.game.store_app_id,
             entry.game.install_dir,
+            entry.game.executable_path,
           );
           return [entry.library_key, art] as const;
         } catch {
@@ -357,6 +379,55 @@ export default function App() {
       return merged;
     });
   }
+
+  const handlePickCustomArtwork = useCallback(
+    async (entry: LibraryGameView) => {
+      try {
+        setError(null);
+        const picked = await nekodApi.pickLocalPath(
+          "file",
+          mRef.current.app.pickCoverTitle,
+          ["png", "jpg", "jpeg", "webp"],
+        );
+        if (!picked) return;
+        const art = await nekodApi.setGameCustomArtwork(
+          entry.library_key,
+          picked,
+        );
+        setArtworkByGame((prev) => ({
+          ...prev,
+          [entry.library_key]: art,
+        }));
+        pushHudToast(mRef.current.app.coverUpdatedToast, "ok");
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [pushHudToast],
+  );
+
+  const handleClearCustomArtwork = useCallback(
+    async (entry: LibraryGameView) => {
+      try {
+        setError(null);
+        const art = await nekodApi.clearGameCustomArtwork(
+          entry.library_key,
+          entry.game.store_source,
+          entry.game.store_app_id,
+          entry.game.install_dir,
+          entry.game.executable_path,
+        );
+        setArtworkByGame((prev) => ({
+          ...prev,
+          [entry.library_key]: art,
+        }));
+        pushHudToast(mRef.current.app.coverResetToast, "info");
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [pushHudToast],
+  );
 
   async function refreshAll(autoSelectFirst = false) {
     try {
@@ -408,6 +479,104 @@ export default function App() {
     void refreshAll(true);
   }, []);
 
+  const applyGameDisplayMeta = useCallback((meta: GameDisplayMeta) => {
+    setGames((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        if (item.library_key !== meta.library_key) return item;
+        const prevRemark = item.remark ?? null;
+        const prevTitle = item.window_title ?? null;
+        if (prevRemark === meta.remark && prevTitle === meta.captured_title) {
+          return item;
+        }
+        changed = true;
+        return {
+          ...item,
+          remark: meta.remark,
+          window_title: meta.captured_title,
+        };
+      });
+      return changed ? next : prev;
+    });
+    setSelectedGame((prev) => {
+      if (!prev || prev.library_key !== meta.library_key) return prev;
+      const prevRemark = prev.remark ?? null;
+      const prevTitle = prev.window_title ?? null;
+      if (prevRemark === meta.remark && prevTitle === meta.captured_title) {
+        return prev;
+      }
+      return {
+        ...prev,
+        remark: meta.remark,
+        window_title: meta.captured_title,
+      };
+    });
+  }, []);
+
+  const handleSaveGameRemark = useCallback(
+    async (libraryKey: string, remark: string | null) => {
+      try {
+        setError(null);
+        const meta = await nekodApi.setGameRemark(libraryKey, remark);
+        applyGameDisplayMeta(meta);
+        pushHudToast(
+          meta.remark
+            ? mRef.current.app.remarkSavedToast(meta.remark)
+            : mRef.current.app.remarkClearedToast,
+          "ok",
+        );
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [applyGameDisplayMeta, pushHudToast],
+  );
+
+  const handleRefreshWindowTitle = useCallback(
+    async (libraryKey: string, pid: number) => {
+      try {
+        let meta = await nekodApi.captureGameWindowTitle(libraryKey, pid);
+        if (!meta?.captured_title && selectedGame?.library_key === libraryKey) {
+          const freshProcs = await nekodApi
+            .discoverRunningProcesses(
+              selectedGame.game.matched_game_id,
+              selectedGame.game.install_dir,
+            )
+            .catch(() => []);
+          setRunningProcs(freshProcs);
+          setSelectedPid((prev) =>
+            freshProcs.some((p) => p.pid === prev)
+              ? prev
+              : (freshProcs[0]?.pid ?? null),
+          );
+          if (freshProcs.length > 0 && freshProcs[0].pid !== pid) {
+            meta = await nekodApi.captureGameWindowTitle(
+              libraryKey,
+              freshProcs[0].pid,
+            );
+          }
+        }
+        if (meta?.captured_title) {
+          applyGameDisplayMeta(meta);
+          pushHudToast(
+            mRef.current.app.windowTitleCapturedToast(meta.captured_title),
+            "ok",
+          );
+        } else {
+          pushHudToast(mRef.current.app.windowTitleNotFoundToast, "info");
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [applyGameDisplayMeta, pushHudToast, selectedGame],
+  );
+
+  const selectedGameKeyRef = useRef<string | null>(null);
+  selectedGameKeyRef.current = selectedGame?.library_key ?? null;
+  const hasAnyActiveSessionRef = useRef(false);
+  hasAnyActiveSessionRef.current = hasAnyActiveSession;
+
   // Background lightweight poll of running processes across game library
   useEffect(() => {
     let cancelled = false;
@@ -421,8 +590,26 @@ export default function App() {
               g.game.matched_game_id,
               g.game.install_dir,
             );
+            if (
+              !cancelled &&
+              !hasAnyActiveSessionRef.current &&
+              selectedGameKeyRef.current === g.library_key
+            ) {
+              setRunningProcs(procs);
+              setSelectedPid((prev) =>
+                procs.some((p) => p.pid === prev)
+                  ? prev
+                  : (procs[0]?.pid ?? null),
+              );
+            }
             if (procs.length > 0) {
               running.add(g.library_key);
+              const meta = await nekodApi
+                .captureGameWindowTitle(g.library_key, procs[0].pid)
+                .catch(() => null);
+              if (!cancelled && meta) {
+                applyGameDisplayMeta(meta);
+              }
             }
           } catch {
             // Ignore transient poll errors
@@ -442,7 +629,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [games]);
+  }, [games, applyGameDisplayMeta]);
 
   const handleRescan = useCallback(
     async (showSummaryStatus = true): Promise<LibraryGameView[]> => {
@@ -537,6 +724,7 @@ export default function App() {
   async function scanRunningProcesses(
     gameId: string | null,
     installDir?: string | null,
+    libraryKey?: string | null,
   ): Promise<ProcessIdentity[]> {
     try {
       const procs = await nekodApi.discoverRunningProcesses(gameId, installDir);
@@ -544,6 +732,15 @@ export default function App() {
       setSelectedPid((prev) =>
         procs.some((p) => p.pid === prev) ? prev : (procs[0]?.pid ?? null),
       );
+      const targetKey = libraryKey ?? selectedGame?.library_key ?? null;
+      if (targetKey && procs.length > 0) {
+        void nekodApi
+          .captureGameWindowTitle(targetKey, procs[0].pid)
+          .then((meta) => {
+            if (meta) applyGameDisplayMeta(meta);
+          })
+          .catch(() => {});
+      }
       return procs;
     } catch (e) {
       setError(String(e));
@@ -643,6 +840,14 @@ export default function App() {
         });
         setRunningProcs(procs);
         setSelectedPid(procs[0]?.pid ?? null);
+        if (procs.length > 0) {
+          void nekodApi
+            .captureGameWindowTitle(entry.library_key, procs[0].pid)
+            .then((meta) => {
+              if (meta) applyGameDisplayMeta(meta);
+            })
+            .catch(() => {});
+        }
         setCommunityTrainers(community);
         setCompatRecords(matrix);
 
@@ -680,6 +885,14 @@ export default function App() {
         );
         setRunningProcs(procs);
         setSelectedPid(procs[0]?.pid ?? null);
+        if (procs.length > 0) {
+          void nekodApi
+            .captureGameWindowTitle(entry.library_key, procs[0].pid)
+            .then((meta) => {
+              if (meta) applyGameDisplayMeta(meta);
+            })
+            .catch(() => {});
+        }
       } catch {
         // Non-fatal
       }
@@ -1682,13 +1895,11 @@ export default function App() {
   async function handleAddCustomPath(switchToNew = false) {
     const trimmed = customDir.trim().replace(/^"+|"+$/g, "");
     if (!trimmed) return;
+    const pendingRemark = customLabel.trim() || null;
     try {
       setBusyAction("add-game");
       setError(null);
-      const updated = await nekodApi.addCustomGamePath(
-        trimmed,
-        customLabel.trim() || null,
-      );
+      const updated = await nekodApi.addCustomGamePath(trimmed, null);
       setCustomPaths(updated);
       setCustomDir("");
       setCustomLabel("");
@@ -1696,7 +1907,7 @@ export default function App() {
 
       const lib = await handleRescan(false);
       const targetDir = normalizePathForCompare(inferInstallDirFromInput(trimmed));
-      const matched =
+      let matched =
         lib.find(
           (g) =>
             g.game.store_source === "custom_path" &&
@@ -1704,11 +1915,26 @@ export default function App() {
         ) ??
         lib.find((g) => normalizePathForCompare(g.game.install_dir) === targetDir);
 
+      if (matched && pendingRemark) {
+        const meta = await nekodApi.setGameRemark(
+          matched.library_key,
+          pendingRemark,
+        );
+        applyGameDisplayMeta(meta);
+        matched = {
+          ...matched,
+          remark: meta.remark,
+          window_title: meta.captured_title ?? matched.window_title,
+        };
+      }
+
       if (matched && switchToNew) {
         await openGame(matched, true);
       }
       const msg = matched
-        ? mRef.current.app.customGameImported(matched.game.title)
+        ? mRef.current.app.customGameImported(
+            resolveGameDisplay(matched).primary,
+          )
         : mRef.current.app.customGameAdded;
       setStatusMsg(msg);
       pushHudToast(msg, "ok");
@@ -2308,8 +2534,8 @@ export default function App() {
   // Real-time RGB HUD overlay sync
   useEffect(() => {
     const gameTitle =
-      activeGameEntry?.game.title ??
-      selectedGame?.game.title ??
+      (activeGameEntry ? resolveGameDisplay(activeGameEntry).primary : null) ??
+      (selectedGame ? resolveGameDisplay(selectedGame).primary : null) ??
       orderedActiveSessions[0]?.trainerName ??
       selectedTrainer?.name ??
       "Nekod";
@@ -2432,8 +2658,11 @@ export default function App() {
       }
       if (!q) return true;
       return (
+        (g.remark ?? "").toLowerCase().includes(q) ||
+        (g.window_title ?? "").toLowerCase().includes(q) ||
         g.game.title.toLowerCase().includes(q) ||
-        (g.game.matched_game_id ?? "").toLowerCase().includes(q)
+        (g.game.matched_game_id ?? "").toLowerCase().includes(q) ||
+        g.game.install_dir.toLowerCase().includes(q)
       );
     });
 
@@ -2447,7 +2676,9 @@ export default function App() {
       };
       const diff = rank(a) - rank(b);
       if (diff !== 0) return diff;
-      return a.game.title.localeCompare(b.game.title);
+      return resolveGameDisplay(a).primary.localeCompare(
+        resolveGameDisplay(b).primary,
+      );
     });
   }, [
     games,
@@ -2481,13 +2712,17 @@ export default function App() {
         tab={tab}
         updatesCount={updates.length}
         activeSessionCount={activeSessionList.length}
-        activeGameTitle={activeGameEntry?.game.title ?? null}
+        activeGameTitle={
+          activeGameEntry ? resolveGameDisplay(activeGameEntry).primary : null
+        }
         hudOverlayEnabled={hudOverlayEnabled}
         soundEnabled={soundEnabled}
         minimizeToTray={minimizeToTray}
+        theme={theme}
         onSelectTab={handleSelectTopTab}
         onToggleHudOverlay={toggleHudOverlay}
         onToggleSound={toggleSoundEnabled}
+        onToggleTheme={toggleTheme}
         onOpenActiveGame={() => {
           if (activeGameEntry) {
             void openGame(activeGameEntry, true);
@@ -2607,6 +2842,18 @@ export default function App() {
                   }}
                   onSelectPid={setSelectedPid}
                   onToggleFavorite={toggleFavorite}
+                  onSaveGameRemark={(key, remark) =>
+                    void handleSaveGameRemark(key, remark)
+                  }
+                  onRefreshWindowTitle={(key, pid) =>
+                    void handleRefreshWindowTitle(key, pid)
+                  }
+                  onPickCustomArtwork={(game) =>
+                    void handlePickCustomArtwork(game)
+                  }
+                  onClearCustomArtwork={(game) =>
+                    void handleClearCustomArtwork(game)
+                  }
                   onCopyInstallPath={(p) => void handleCopyInstallPath(p)}
                   onSetConfirmRemoveCustomGame={setConfirmRemoveCustomGame}
                   onRemoveCustomGameEntry={(p) =>
@@ -2661,6 +2908,7 @@ export default function App() {
                     void scanRunningProcesses(
                       selectedGame.game.matched_game_id,
                       selectedGame.game.install_dir,
+                      selectedGame.library_key,
                     )
                   }
                   onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
@@ -2791,6 +3039,7 @@ export default function App() {
               <SettingsView
                 hasSelectedGame={Boolean(selectedGame)}
                 appVersion={appVersion}
+                theme={theme}
                 policy={policy}
                 minimizeToTray={minimizeToTray}
                 autoAttachEnabled={autoAttachEnabled}
@@ -2802,6 +3051,7 @@ export default function App() {
                 bridgeCatalog={bridgeCatalog}
                 busyAction={busyAction}
                 onBackToWorkbench={() => setTab("workbench")}
+                onSetTheme={applyTheme}
                 onTogglePolicy={(next) => void handleTogglePolicy(next)}
                 onToggleMinimizeToTray={toggleMinimizeToTray}
                 onToggleAutoAttach={toggleAutoAttach}

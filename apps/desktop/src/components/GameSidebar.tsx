@@ -5,7 +5,11 @@ import type {
   LibraryGameView,
 } from "../api/nekod";
 import { useI18n } from "../i18n";
-import { gameMonogram, type SidebarFilter } from "../types/ui";
+import {
+  gameMonogram,
+  resolveGameDisplay,
+  type SidebarFilter,
+} from "../types/ui";
 
 interface GameSidebarProps {
   games: LibraryGameView[];
@@ -166,6 +170,9 @@ export function GameSidebar({
             );
             const isFav = favoriteKeys.has(item.library_key);
             const thumb = artworkByGame[item.library_key]?.thumbnail_data_uri;
+            const display = resolveGameDisplay(item);
+            const showOriginTitle =
+              Boolean(display.remark) && display.remark !== display.title;
 
             return (
               <div
@@ -188,11 +195,11 @@ export function GameSidebar({
                     <img
                       className="game-thumb-img"
                       src={thumb}
-                      alt={item.game.title}
+                      alt={display.primary}
                     />
                   ) : (
                     <div className="game-thumb-monogram">
-                      {gameMonogram(item.game.title)}
+                      {gameMonogram(display.primary)}
                     </div>
                   )}
                   <span
@@ -208,7 +215,24 @@ export function GameSidebar({
                   />
                 </div>
                 <div className="game-list-meta">
-                  <div className="game-list-title">{item.game.title}</div>
+                  <div
+                    className="game-list-title"
+                    title={
+                      showOriginTitle
+                        ? `${display.primary} (${display.title})`
+                        : display.primary
+                    }
+                  >
+                    {display.primary}
+                  </div>
+                  {showOriginTitle && (
+                    <div
+                      className="game-list-origin-title"
+                      title={display.title}
+                    >
+                      {m.workbench.titleLabel}: {display.title}
+                    </div>
+                  )}
                   <div className="game-list-sub">
                     <span>{item.game.store_source.toUpperCase()}</span>
                     <span>·</span>

@@ -9,6 +9,7 @@ import type {
   DiagnosticEvent,
   FeatureCommand,
   GameArtwork,
+  GameDisplayMeta,
   GameEnvironmentProfile,
   GameProfile,
   GlobalHotkeyBinding,
@@ -338,6 +339,36 @@ export function createBrowserPreviewApi() {
       return customPaths;
     },
     listCustomGamePaths: async (): Promise<CustomGamePathRecord[]> => customPaths,
+    setGameRemark: async (
+      libraryKey: string,
+      remark: string | null,
+    ): Promise<GameDisplayMeta> => {
+      const clean = remark?.trim() ? remark.trim().slice(0, 120) : null;
+      let captured: string | null = null;
+      games = games.map((g) => {
+        if (g.library_key !== libraryKey) return g;
+        captured = g.window_title ?? null;
+        return { ...g, remark: clean };
+      });
+      return { library_key: libraryKey, remark: clean, captured_title: captured };
+    },
+    captureGameWindowTitle: async (
+      libraryKey: string,
+      _pid: number,
+    ): Promise<GameDisplayMeta | null> => {
+      const target = games.find((g) => g.library_key === libraryKey);
+      if (!target) return null;
+      const simulated = target.window_title ?? target.game.title;
+      if (target.window_title === simulated) return null;
+      games = games.map((g) =>
+        g.library_key === libraryKey ? { ...g, window_title: simulated } : g,
+      );
+      return {
+        library_key: libraryKey,
+        remark: target.remark ?? null,
+        captured_title: simulated,
+      };
+    },
     getSecurityPolicy: async (): Promise<SecurityPolicyConfig> => policy,
     updateSecurityPolicy: async (next: SecurityPolicyConfig): Promise<void> => {
       policy = next;
@@ -929,13 +960,20 @@ export function createBrowserPreviewApi() {
       features: [],
     }),
     getGameArtwork: async (
+      _libraryKey: string | null,
       _storeSource: string,
       storeAppId: string | null,
       installDir: string,
+      _executablePath: string | null,
     ): Promise<GameArtwork> => {
       const lower = installDir.toLowerCase();
       if (lower.includes("indiesandbox")) {
-        return { thumbnail_data_uri: null, header_data_uri: null };
+        return {
+          thumbnail_data_uri: null,
+          header_data_uri: null,
+          has_custom_artwork: false,
+          source_kind: null,
+        };
       }
       const isHollow = storeAppId === "367520" || lower.includes("hollow");
       const [c1, c2, label] = isHollow
@@ -943,8 +981,34 @@ export function createBrowserPreviewApi() {
         : ["#0f172a", "#1e3a5f", "RPG"];
       const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='460' height='215'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='${c1}'/><stop offset='100%' stop-color='${c2}'/></linearGradient></defs><rect width='460' height='215' fill='url(#g)'/><circle cx='380' cy='50' r='90' fill='rgba(79,140,255,0.22)'/><text x='28' y='132' fill='rgba(255,255,255,0.18)' font-family='Segoe UI,sans-serif' font-size='88' font-weight='800'>${label}</text></svg>`;
       const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-      return { thumbnail_data_uri: uri, header_data_uri: uri };
+      return {
+        thumbnail_data_uri: uri,
+        header_data_uri: uri,
+        has_custom_artwork: false,
+        source_kind: "steam_cache",
+      };
     },
+    setGameCustomArtwork: async (
+      _libraryKey: string,
+      _sourcePath: string,
+    ): Promise<GameArtwork> => ({
+      thumbnail_data_uri: null,
+      header_data_uri: null,
+      has_custom_artwork: true,
+      source_kind: "custom",
+    }),
+    clearGameCustomArtwork: async (
+      _libraryKey: string,
+      _storeSource: string,
+      _storeAppId: string | null,
+      _installDir: string,
+      _executablePath: string | null,
+    ): Promise<GameArtwork> => ({
+      thumbnail_data_uri: null,
+      header_data_uri: null,
+      has_custom_artwork: false,
+      source_kind: null,
+    }),
     launchGame: async (
       storeSource: string,
       storeAppId: string | null,

@@ -1,6 +1,7 @@
 import type {
   GameEnvironmentProfile,
   HudOverlayFeatureItem,
+  LibraryGameView,
   RuntimeDiagnostics,
   TrainerFeature,
   TrustTier,
@@ -13,6 +14,7 @@ import {
 
 export type NavTab = "workbench" | "community" | "import" | "settings" | "logs";
 export type SidebarFilter = "all" | "favorites" | "running" | "modded";
+export type ThemeMode = "dark" | "light";
 
 export interface HudToast {
   id: number;
@@ -46,6 +48,19 @@ export const SOUND_STORAGE_KEY = "nekod.soundFxEnabled.v1";
 export const AUTO_ATTACH_STORAGE_KEY = "nekod.autoAttachEnabled.v1";
 export const HUD_OVERLAY_STORAGE_KEY = "nekod.hud_overlay.v1";
 export const MINIMIZE_TO_TRAY_STORAGE_KEY = "nekod.minimizeToTray.v1";
+export const THEME_STORAGE_KEY = "nekod.theme.v1";
+
+export function loadStoredTheme(): ThemeMode {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === "light" || raw === "dark") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return "dark";
+}
 
 export const OVERLAY_FEATURE_LABELS: Record<string, { label: string; tag?: string }> = {
   "god-mode": { label: "GodMode", tag: "Invincible" },
@@ -59,6 +74,11 @@ export const OVERLAY_FEATURE_LABELS: Record<string, { label: string; tag?: strin
   "auto-fire": { label: "AutoFire", tag: "Rapid Trigger" },
   "spinbot-third-person": { label: "SpinBot", tag: "3rd-Person" },
   "spinbot-armature": { label: "SpinBot", tag: "720° LateUpdate" },
+  "spinbot-hips": { label: "SpinBot", tag: "720° Hips" },
+  "silent-aim": { label: "SilentAim", tag: "Weakspot" },
+  "auto-fire-silent": { label: "AutoFire", tag: "Silent+Rapid" },
+  "instant-stamina": { label: "InfStamina", tag: "Max" },
+  "attack-speed": { label: "FireRate" },
   "god-mode-hp": { label: "GodMode", tag: "99999 HP" },
   "infinite-burst-boost": { label: "InfBurst", tag: "9999" },
   "super-armor": { label: "SuperArmor", tag: "Unbreakable" },
@@ -234,6 +254,29 @@ export function formatHotkeyFromKeyboardEvent(e: KeyboardEvent): string | null {
 
   parts.push(keyName);
   return parts.join("+");
+}
+
+export interface ResolvedGameDisplay {
+  /** Primary visible name: user remark if set, otherwise auto-captured/detected title. */
+  primary: string;
+  /** Game title: live captured OS window title if ever recorded, otherwise detected title. */
+  title: string;
+  /** Optional user-defined remark (null when unset). */
+  remark: string | null;
+  /** Whether `title` came from a live captured game window title. */
+  hasCapturedTitle: boolean;
+}
+
+export function resolveGameDisplay(item: LibraryGameView): ResolvedGameDisplay {
+  const captured = item.window_title?.trim() || null;
+  const remark = item.remark?.trim() || null;
+  const title = captured ?? item.game.title;
+  return {
+    primary: remark ?? title,
+    title,
+    remark,
+    hasCapturedTitle: Boolean(captured),
+  };
 }
 
 export function formatRuntimeError(

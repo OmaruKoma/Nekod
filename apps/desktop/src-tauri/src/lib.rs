@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use artwork::{GameArtwork, resolve_game_artwork};
+use artwork::{
+    GameArtwork, remove_custom_game_artwork, resolve_game_artwork, save_custom_game_artwork,
+};
 use bridges::{
     CompanionBridgeCatalogEntry, download_or_load_cached_bepinex_zip_with_progress,
     extract_bepinex_zip_to_ledger_with_progress, extract_ue4ss_zip_to_ledger_with_progress,
@@ -23,8 +25,8 @@ use bridges::{
 };
 use hotkeys::{GlobalHotkeyBinding, GlobalHotkeyService};
 use nekod_core::{
-    CommunityTrainerView, DiagnosticEvent, LibraryGameView, NekodAppService, TrainerDetailView,
-    TrainerPermissionState, TrainerUpdateInfo,
+    CommunityTrainerView, DiagnosticEvent, GameDisplayMeta, LibraryGameView, NekodAppService,
+    TrainerDetailView, TrainerPermissionState, TrainerUpdateInfo,
 };
 use nekod_game_detection::{GameEngineKind, GameEnvironmentProfile};
 use nekod_manifest::{
@@ -563,6 +565,35 @@ async fn list_custom_game_paths(
 ) -> Result<Vec<CustomGamePathRecord>, String> {
     spawn_core(Arc::clone(&state.core), |core| {
         core.list_custom_game_paths().map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_game_remark(
+    state: State<'_, AppState>,
+    library_key: String,
+    remark: Option<String>,
+) -> Result<GameDisplayMeta, String> {
+    spawn_core(Arc::clone(&state.core), move |core| {
+        core.set_game_remark(&library_key, remark.as_deref())
+            .map_err(map_err)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn capture_game_window_title(
+    state: State<'_, AppState>,
+    library_key: String,
+    pid: u32,
+) -> Result<Option<GameDisplayMeta>, String> {
+    spawn_core(Arc::clone(&state.core), move |core| {
+        let Some(title) = overlay::get_process_main_window_title(pid) else {
+            return Ok(None);
+        };
+        core.record_captured_window_title(&library_key, &title)
+            .map_err(map_err)
     })
     .await
 }
@@ -2029,15 +2060,66 @@ async fn sync_global_hotkeys(
 
 #[tauri::command]
 async fn get_game_artwork(
+    state: State<'_, AppState>,
+    library_key: Option<String>,
     store_source: String,
     store_app_id: Option<String>,
     install_dir: String,
+    executable_path: Option<String>,
 ) -> Result<GameArtwork, String> {
+    let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        resolve_game_artwork(&store_source, store_app_id.as_deref(), &install_dir)
+        resolve_game_artwork(
+            Some(data_dir.as_path()),
+            library_key.as_deref(),
+            &store_source,
+            store_app_id.as_deref(),
+            &install_dir,
+            executable_path.as_deref(),
+        )
     })
     .await
     .map_err(map_err)
+}
+
+#[tauri::command]
+async fn set_game_custom_artwork(
+    state: State<'_, AppState>,
+    library_key: String,
+    source_path: String,
+) -> Result<GameArtwork, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = source_path.trim().trim_matches('"');
+        save_custom_game_artwork(&data_dir, &library_key, Path::new(trimmed))
+    })
+    .await
+    .map_err(map_err)?
+}
+
+#[tauri::command]
+async fn clear_game_custom_artwork(
+    state: State<'_, AppState>,
+    library_key: String,
+    store_source: String,
+    store_app_id: Option<String>,
+    install_dir: String,
+    executable_path: Option<String>,
+) -> Result<GameArtwork, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        remove_custom_game_artwork(&data_dir, &library_key)?;
+        Ok(resolve_game_artwork(
+            Some(data_dir.as_path()),
+            Some(library_key.as_str()),
+            &store_source,
+            store_app_id.as_deref(),
+            &install_dir,
+            executable_path.as_deref(),
+        ))
+    })
+    .await
+    .map_err(map_err)?
 }
 
 fn display_clean_path(path: &Path) -> String {
@@ -3123,6 +3205,8 @@ pub fn desktop_invoke_handler<R: tauri::Runtime>()
         add_custom_game_path,
         remove_custom_game_path,
         list_custom_game_paths,
+        set_game_remark,
+        capture_game_window_title,
         get_security_policy,
         update_security_policy,
         load_profile,
@@ -3160,6 +3244,8 @@ pub fn desktop_invoke_handler<R: tauri::Runtime>()
         sync_hud_overlay_state,
         get_hud_overlay_state,
         get_game_artwork,
+        set_game_custom_artwork,
+        clear_game_custom_artwork,
         launch_game,
         get_app_version,
         set_minimize_to_tray,

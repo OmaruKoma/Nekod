@@ -387,6 +387,177 @@ fn find_game_client_rect(_target_pid: u32) -> Option<(i32, i32, u32, u32)> {
     None
 }
 
+/// Cleans a raw OS window title captured from a running game process and filters out
+/// transient splash, console, and crash-handler titles.
+pub fn sanitize_captured_window_title(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    let lower = cleaned.to_ascii_lowercase();
+    const IGNORED_EXACT: &[&str] = &[
+        "loading",
+        "loading...",
+        "default",
+        "game",
+        "unrealwindow",
+        "ue4game",
+        "ue5game",
+        "unity",
+        "unityplayer",
+        "cmd.exe",
+        "conhost.exe",
+        "powershell",
+        "windows powershell",
+        "consolewindow",
+    ];
+    if IGNORED_EXACT.contains(&lower.as_str()) {
+        return None;
+    }
+
+    const IGNORED_PREFIXES: &[&str] = &[
+        "bepinex",
+        "unitycrashhandler",
+        "crashreportclient",
+        "re-ue4ss",
+        "ue4ss",
+    ];
+    if IGNORED_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
+        return None;
+    }
+
+    Some(cleaned.chars().take(180).collect())
+}
+
+#[cfg(target_os = "windows")]
+pub fn get_process_main_window_title(target_pid: u32) -> Option<String> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct WinRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    struct TitleSearchCtx {
+        target_pid: u32,
+        best_area: i64,
+        best_title: Option<String>,
+    }
+
+    unsafe extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn GetClientRect(hwnd: *mut c_void, lp_rect: *mut WinRect) -> i32;
+        fn GetClassNameW(hwnd: *mut c_void, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+        fn GetWindowTextLengthW(hwnd: *mut c_void) -> i32;
+        fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+
+    unsafe extern "system" fn enum_title_cb(hwnd: *mut c_void, l_param: isize) -> i32 {
+        // SAFETY: `l_param` points to `TitleSearchCtx` live for the synchronous duration of `EnumWindows`.
+        let ctx = unsafe { &mut *(l_param as *mut TitleSearchCtx) };
+        let mut pid = 0u32;
+        // SAFETY: Valid `hwnd` provided by `EnumWindows` and valid stack pointer `&mut pid`.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid != ctx.target_pid {
+            return 1;
+        }
+        // SAFETY: Read-only Win32 query on an enumerated top-level HWND.
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+
+        // Skip BepInEx / Win32 console windows owned by the same game process.
+        let mut class_buf = [0u16; 128];
+        // SAFETY: Valid stack buffer with explicit capacity for `GetClassNameW`.
+        let class_len =
+            unsafe { GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+        if class_len > 0 {
+            let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+            if matches!(
+                class_name.as_str(),
+                "ConsoleWindowClass" | "PseudoConsoleWindow" | "CASCADIA_HOSTING_WINDOW_CLASS"
+            ) {
+                return 1;
+            }
+        }
+
+        let mut rc = WinRect::default();
+        // SAFETY: Valid stack rect passed to `GetClientRect` for an existing HWND.
+        if unsafe { GetClientRect(hwnd, &mut rc) } == 0 {
+            return 1;
+        }
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        if w < 320 || h < 240 {
+            return 1;
+        }
+
+        // SAFETY: Read-only title length query for an existing HWND.
+        let text_len = unsafe { GetWindowTextLengthW(hwnd) };
+        if text_len <= 0 {
+            return 1;
+        }
+        let mut text_buf = vec![0u16; (text_len as usize) + 1];
+        // SAFETY: `text_buf` has capacity `text_len + 1` UTF-16 code units.
+        let copied = unsafe { GetWindowTextW(hwnd, text_buf.as_mut_ptr(), text_buf.len() as i32) };
+        if copied <= 0 {
+            return 1;
+        }
+        let raw_title = String::from_utf16_lossy(&text_buf[..copied as usize]);
+        let Some(clean_title) = sanitize_captured_window_title(&raw_title) else {
+            return 1;
+        };
+
+        let area = i64::from(w) * i64::from(h);
+        if area > ctx.best_area {
+            ctx.best_area = area;
+            ctx.best_title = Some(clean_title);
+        }
+        1
+    }
+
+    if target_pid == 0 {
+        return None;
+    }
+    let mut ctx = TitleSearchCtx {
+        target_pid,
+        best_area: 0,
+        best_title: None,
+    };
+    // SAFETY: `ctx` lives on the stack for the entire synchronous `EnumWindows` call.
+    unsafe {
+        EnumWindows(enum_title_cb, (&raw mut ctx) as isize);
+    }
+    ctx.best_title
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn get_process_main_window_title(_target_pid: u32) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +661,26 @@ mod tests {
         assert!(snap.enabled);
         assert!(snap.attached);
         assert_eq!(snap.game_title, "AIdealRays");
+    }
+
+    #[test]
+    fn sanitize_captured_window_title_accepts_multilingual_and_filters_noise() {
+        assert_eq!(
+            sanitize_captured_window_title("  Resistance to giantess  ").as_deref(),
+            Some("Resistance to giantess")
+        );
+        assert_eq!(
+            sanitize_captured_window_title("シード・オブ・ザ・デッド：スイートホーム").as_deref(),
+            Some("シード・オブ・ザ・デッド：スイートホーム")
+        );
+        assert_eq!(
+            sanitize_captured_window_title("枪魂少女2\tVer 1.2").as_deref(),
+            Some("枪魂少女2 Ver 1.2")
+        );
+        assert!(sanitize_captured_window_title("   ").is_none());
+        assert!(sanitize_captured_window_title("BepInEx 5.4.23.2 - Game").is_none());
+        assert!(sanitize_captured_window_title("Loading...").is_none());
+        assert!(sanitize_captured_window_title("UnityCrashHandler64").is_none());
+        assert!(sanitize_captured_window_title("UnrealWindow").is_none());
     }
 }

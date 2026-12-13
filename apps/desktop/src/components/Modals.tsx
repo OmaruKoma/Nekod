@@ -1,5 +1,30 @@
+import { useEffect, useState } from "react";
 import { FolderOpen, Package, Play, Plus, X } from "lucide-react";
 import { useI18n } from "../i18n";
+
+const MODAL_EXIT_MS = 150;
+
+function useAnimatedPresence(open: boolean) {
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, MODAL_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
+
+  return { rendered, closing };
+}
 
 interface AddGameModalProps {
   open: boolean;
@@ -27,10 +52,26 @@ export function AddGameModal({
   onClose,
 }: AddGameModalProps) {
   const { m } = useI18n();
-  if (!open) return null;
+  const { rendered, closing } = useAnimatedPresence(open);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!rendered) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className={`modal-backdrop ${closing ? "is-closing" : ""}`}
+      onClick={onClose}
+    >
       <div
         className="modal-card"
         role="dialog"
@@ -39,10 +80,7 @@ export function AddGameModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3
-            id="add-local-game-title"
-            style={{ margin: 0, fontSize: 15, fontWeight: 600 }}
-          >
+          <h3 id="add-local-game-title" className="section-title">
             {m.modals.addGameTitle}
           </h3>
           <button
@@ -121,15 +159,19 @@ interface DropZoneOverlayProps {
 
 export function DropZoneOverlay({ visible, paths }: DropZoneOverlayProps) {
   const { m } = useI18n();
-  if (!visible) return null;
+  const { rendered, closing } = useAnimatedPresence(visible);
+  if (!rendered) return null;
   const previewName =
     paths[0]?.split(/[\\/]/).pop() ?? m.modals.dropDefaultPreview;
 
   return (
-    <div className="dropzone-overlay" aria-live="polite">
+    <div
+      className={`dropzone-overlay ${closing ? "is-closing" : ""}`}
+      aria-live="polite"
+    >
       <div className="dropzone-card">
         <div className="dropzone-icon">
-          <Package size={30} strokeWidth={1.5} />
+          <Package size={28} strokeWidth={1.5} />
         </div>
         <div className="dropzone-title">{m.modals.dropTitle}</div>
         <div className="dropzone-sub mono">{previewName}</div>
