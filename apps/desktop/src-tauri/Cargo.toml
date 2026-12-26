@@ -3,7 +3,7 @@ name = "nekod-desktop"
 description = "L1 Tauri 2 desktop application shell for Nekod."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 

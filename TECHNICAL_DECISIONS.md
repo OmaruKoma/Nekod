@@ -102,15 +102,15 @@ This document records significant architectural choices, the alternatives consid
 
 ---
 
-## ADR-009: Repository License (MIT)
+## ADR-009: Repository License (MITNC-1.0)
 
-- **Status:** Accepted (P0 — Confirmed for U10)
+- **Status:** Amended for MITNC-1.0 (originally MIT)
 - **Context:** Repository structure requires a root `LICENSE`, and ecosystem contributors need a clear, minimal permissive license before P1 implementation begins.
-- **Decision:** Adopt the **MIT License** (`LICENSE`) for the Nekod core repository and workspace crates, while allowing trainers in independent third-party repositories to declare their own SPDX license in `TrainerManifest.license`.
+- **Decision:** Adopt the **MIT + NO CLAUDE License (MITNC-1.0)** (`LICENSE`) for the Nekod core repository and workspace crates, while allowing trainers in independent third-party repositories to declare their own SPDX license in `TrainerManifest.license`.
 - **Alternatives Considered:**
   1. *Apache-2.0:* Includes explicit patent grant/retaliation terms, slightly heavier notice obligations.
   2. *Dual MIT OR Apache-2.0:* Common in Rust crates, unnecessary dual-licensing overhead for this project.
-- **Consequences:** Simple permissive adoption for contributors and downstream tooling.
+- **Consequences:** The project is source-available. Redistributors must preserve the notices and Section 2. Cargo packages inherit the workspace license file. Earlier MIT releases retain their original terms.
 
 ---
 
@@ -207,7 +207,7 @@ This document records significant architectural choices, the alternatives consid
 - **Status:** Accepted (Architecture Direction for V1.1+ / V2 Protocol Evolution)
 - **Context:** Real-world PC game modification spans far more than Cheat Engine-style numeric trainers: community resources live across `.CT` tables, Frida scripts, Unity (`BepInEx` / `MelonLoader` on Mono & IL2CPP), Unreal (`UE4SS`), and game/emulator bridges (`REFramework`, `ScriptHook`, `RetroArch UDP`), and encompass QoL/script/plugin/asset/config/patch mods as well as trainers. At the same time, L6 AI tooling (`nekod-mcp` + Agent Skills) can act as an optional **AI Mod Forge** that analyzes games and drafts verifiable mod packages—provided runtime verification remains mandatory.
 - **Decision:**
-  1. **Broaden Platform Positioning & Package Model:** Evolve Nekod from a single-focus Trainer Platform into an **Open-source Community Mod Platform** (`Modding games, together.`). Generalize `TrainerManifest` into `ModManifest` supporting `mod_kind` variants (`trainer`, `script_mod`, `plugin_mod`, `asset_mod`, `configuration_mod`, `patch_mod`, `emulator_mod`) while preserving lossless backwards compatibility for existing v1 `TrainerManifest` packages.
+  1. **Broaden Platform Positioning & Package Model:** Evolve Nekod from a single-focus Trainer Platform into a **Source-available Community Mod Platform** (`Modding games, together.`). Generalize `TrainerManifest` into `ModManifest` supporting `mod_kind` variants (`trainer`, `script_mod`, `plugin_mod`, `asset_mod`, `configuration_mod`, `patch_mod`, `emulator_mod`) while preserving lossless backwards compatibility for existing v1 `TrainerManifest` packages.
   2. **Five Runtime Adapter Classes Behind Unified Management:** Rather than forcing one execution technology or reimplementing entire upstream mod loaders, define five distinct Runtime Adapter categories behind `RuntimeProvider`:
      - **CE Script Runtime** (static `.CT -> declarative_patch_v1` converter first; constrained AA/Lua subset later)
      - **Dynamic Instrumentation Runtime** (`frida-gum` optional/isolated adapter)

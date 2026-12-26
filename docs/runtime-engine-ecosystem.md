@@ -2,7 +2,7 @@
 
 > **核心定位升级：**
 > **Nekod — Modding games, together.**  
-> **Open-source Community Mod Platform — Discover, create, manage, and share game modifications.**
+> **Source-available Community Mod Platform — Discover, create, manage, and share game modifications.**
 >
 > **分发哲学（Homebrew / Scoop 模式，见 [ADR-020](../TECHNICAL_DECISIONS.md#adr-020-homebrewscoop-style-decentralized-script-buckets--nmod-source-first-package-format)）：**
 > Nekod 不做第三方闭源 `.exe` 修改器或盗版资源包的“二进制搬运工”，而是转型为 **去中心化脚本配方仓库（Mod Buckets） + 标准化 `.nmod` 源码级打包格式**：

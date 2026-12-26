@@ -3,9 +3,9 @@
 **English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
 **Modding games, together.**  
-*An open-source, declarative singleplayer mod & trainer platform — built around the unified `.nmod` standard.*
+*A source-available, declarative singleplayer mod & trainer platform — built around the unified `.nmod` standard.*
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-38B788.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-38B788.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v1.0.0-111514.svg)](https://github.com/OmaruKoma/Nekod/releases)
 [![Mod Bucket](https://img.shields.io/badge/Official_Mods-Nekod--Mods-38B788.svg)](https://github.com/OmaruKoma/Nekod-Mods)
 
@@ -171,4 +171,4 @@ See [`SECURITY.md`](SECURITY.md) and [`docs/security-and-permission-model.md`](d
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) is a source-available license. Section 2 excludes Anthropic and the other parties defined there. Redistributors must retain the notices and pass on the exclusion. Third-party components retain their own licenses.

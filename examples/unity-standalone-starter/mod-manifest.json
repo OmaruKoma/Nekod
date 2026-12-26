@@ -13,7 +13,7 @@
       "url": "https://github.com/OmaruKoma/Nekod"
     }
   ],
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "source_repository": "https://github.com/OmaruKoma/Nekod",
   "target_game": {
     "game_id": "unity-standalone-starter",

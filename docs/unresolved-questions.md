@@ -45,8 +45,8 @@ This register tracks open design questions, trade-offs, and technical risks iden
 
 ## 4. Governance & Licensing (Resolved for P0)
 
-### U10 — Repository License Confirmation (**Resolved: MIT**)
-- **Resolution:** Confirmed **MIT License** ([`LICENSE`](../LICENSE), [`Cargo.toml`](../Cargo.toml), [ADR-009](../TECHNICAL_DECISIONS.md#adr-009-repository-license-mit)). Third-party trainers retain their own SPDX license declaration in `TrainerManifest.license`.
+### U10 — Repository License Confirmation (**Resolved: MITNC-1.0**)
+- **Resolution:** Confirmed **MITNC-1.0** ([`LICENSE`](../LICENSE), [`Cargo.toml`](../Cargo.toml), [ADR-009](../TECHNICAL_DECISIONS.md#adr-009-repository-license-mitnc-10)). Third-party trainers retain their own SPDX license declaration in `TrainerManifest.license`.
 
 ### U11 — Game ID Namespace Governance (**Resolved: Strict Kebab-Case Canonical Slugs**)
 - **Resolution:** `GameManifest.id` uses strict lowercase kebab-case canonical slugs (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, 2–128 chars; e.g., `hollow-knight`, `skyrim-special-edition`) enforced in both JSON Schemas and `nekod-manifest` ([ADR-010](../TECHNICAL_DECISIONS.md#adr-010-canonical-game-id-namespace-governance-strict-kebab-case-slugs)). Store identifiers reside solely in `store_ids`, distinct editions receive distinct slugs, and `Nekod-Community` CI enforces uniqueness.

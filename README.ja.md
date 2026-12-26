@@ -3,9 +3,9 @@
 [English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
 
 **Modding games, together.**  
-*オープンソースの宣言的シングルプレイ Mod・トレーナー管理プラットフォーム — 統一規格 `.nmod` を核に設計。*
+*ソースコードを公開している宣言的シングルプレイ Mod・トレーナー管理プラットフォーム — 統一規格 `.nmod` を核に設計。*
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-38B788.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-38B788.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v1.0.0-111514.svg)](https://github.com/OmaruKoma/Nekod/releases)
 [![Mod Bucket](https://img.shields.io/badge/Official_Mods-Nekod--Mods-38B788.svg)](https://github.com/OmaruKoma/Nekod-Mods)
 
@@ -133,4 +133,4 @@ cd apps/desktop && npm run tauri dev
 
 ## License
 
-[MIT License](LICENSE) の下で公開されています。
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) に基づいてソースコードを公開しています。第 2 条で定義する Anthropic などの対象者には利用を許諾しません。再配布時には、著作権表示、許諾文および除外条項を保持してください。第三者のコンポーネントには各自のライセンスが適用されます。

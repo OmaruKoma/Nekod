@@ -3,7 +3,7 @@ name = "nekod-validator"
 description = "L5 local and CI validator for Nekod Game, Trainer, and Registry manifests."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 

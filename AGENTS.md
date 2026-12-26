@@ -7,7 +7,7 @@
 
 ## 1. 必读文档顺序 / Mandatory Reading Order
 
-1. [`.agents/rules/nekod-master-prompt.md`](.agents/rules/nekod-master-prompt.md) — 全局铁律（6 层架构、MIT 协议、U11 canonical slug、安全红线、测试与汇报规范）
+1. [`.agents/rules/nekod-master-prompt.md`](.agents/rules/nekod-master-prompt.md) — 全局铁律（6 层架构、MITNC-1.0 许可、U11 canonical slug、安全红线、测试与汇报规范）
 2. [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`TECHNICAL_DECISIONS.md`](TECHNICAL_DECISIONS.md) — 模块边界、`ADR-001`–`ADR-020`
 3. [`ROADMAP.md`](ROADMAP.md) 与 [`docs/runtime-engine-ecosystem.md`](docs/runtime-engine-ecosystem.md) — `P0–P5` 及 `V1.1 / V2` 多引擎架构规划
 4. [`docs/v1.1-roadmap.md`](docs/v1.1-roadmap.md) — 玩家端桌面 UX 与生态完善路线

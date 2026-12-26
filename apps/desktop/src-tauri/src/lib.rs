@@ -1514,7 +1514,7 @@ fn quick_setup_unity_starter_sync(
             "github": "OmaruKoma",
             "url": "https://github.com/OmaruKoma/Nekod"
         }],
-        "license": "MIT",
+        "license": "LicenseRef-MITNC-1.0",
         "source_repository": "https://github.com/OmaruKoma/Nekod",
         "target_game": target_game,
         "supported_versions": [{
@@ -1766,7 +1766,7 @@ fn quick_setup_ue4ss_starter_sync(
             "github": "OmaruKoma",
             "url": "https://github.com/OmaruKoma/Nekod"
         }],
-        "license": "MIT",
+        "license": "LicenseRef-MITNC-1.0",
         "source_repository": "https://github.com/OmaruKoma/Nekod",
         "target_game": target_game,
         "supported_versions": [{

@@ -35,7 +35,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Nekod Contributors",
-    "shortDescription": "Open-source community game trainer and .nmod platform",
+    "shortDescription": "Source-available community game trainer and .nmod platform",
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

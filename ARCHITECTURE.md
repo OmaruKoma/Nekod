@@ -2,7 +2,7 @@
 
 ## 1. Architectural Goals & Constraints
 
-Nekod is an **open-source community Mod platform** (`Modding games, together.`) built around strict separation of concerns, multi-engine runtime unification at the management boundary, explicit trust boundaries, and protocol stability.
+Nekod is a **source-available community Mod platform** (`Modding games, together.`) built around strict separation of concerns, multi-engine runtime unification at the management boundary, explicit trust boundaries, and protocol stability.
 
 Key architectural constraints:
 1. **No AI dependency for players:** All player workflows (game & engine discovery, dependency management, mod installation, permission review, feature toggles, rollback, logging) execute deterministically in the local application core and runtime without requiring any LLM, MCP server, or cloud inference.

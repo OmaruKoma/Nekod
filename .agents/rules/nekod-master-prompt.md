@@ -3,7 +3,7 @@ trigger: always_on
 description: Nekod Project Master Prompt — architectural principles, six-layer boundaries, U11 game ID governance, security model, runtime strategy, and engineering workflow.
 ---
 
-> **Current Baseline Sync Note:** U10 has been resolved as **MIT** (`LICENSE`, `Cargo.toml`, `ADR-009`) and U11 as **strict kebab-case canonical slugs** (`ADR-010`). Phase P0 architecture, schemas, and audit remediation are complete; consult `ROADMAP.md` and `TECHNICAL_DECISIONS.md` for live milestone status before starting new work.
+> **Current Baseline Sync Note:** U10 has been resolved as **MITNC-1.0** (`LICENSE`, `Cargo.toml`, `ADR-009`) and U11 as **strict kebab-case canonical slugs** (`ADR-010`). Phase P0 architecture, schemas, and audit remediation are complete; consult `ROADMAP.md` and `TECHNICAL_DECISIONS.md` for live milestone status before starting new work.
 
 # Nekod — Project Master Prompt
 
@@ -11,13 +11,13 @@ description: Nekod Project Master Prompt — architectural principles, six-layer
 
 **Project Name:** Nekod  
 **Tagline:** Modding games, together.  
-**Category:** Open-source Community Game Trainer Platform  
-**License:** MIT (resolved in U10 / ADR-009; original draft proposed Apache-2.0)  
+**Category:** Source-available Community Game Trainer Platform
+**License:** MITNC-1.0 (see LICENSE and ADR-009)
 **Primary Platform:** Windows x64  
 **Primary Language:** Rust  
 **Desktop Framework:** Tauri 2 + React + TypeScript
 
-Nekod is an open-source, community-driven game trainer platform.
+Nekod is a source-available, community-driven game trainer platform.
 
 Its purpose is to make game modification accessible to ordinary players while providing a structured development ecosystem for contributors.
 

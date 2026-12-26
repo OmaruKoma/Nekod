@@ -3,9 +3,9 @@
 [English](README.md) | **简体中文** | [日本語](README.ja.md)
 
 **Modding games, together.**  
-*开源、声明式单机游戏修改与模组管理平台 — 以开放统一的 `.nmod` 标准为核心。*
+*源码可见的声明式单机游戏修改与模组管理平台 — 以开放统一的 `.nmod` 标准为核心。*
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-38B788.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-38B788.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v1.0.0-111514.svg)](https://github.com/OmaruKoma/Nekod/releases)
 [![Mod Bucket](https://img.shields.io/badge/Official_Mods-Nekod--Mods-38B788.svg)](https://github.com/OmaruKoma/Nekod-Mods)
 
@@ -171,4 +171,4 @@ cd apps/desktop && npm run tauri dev
 
 ## License
 
-基于 [MIT License](LICENSE) 开源。
+本项目采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) 源码可见许可。第 2 条排除了 Anthropic 及该条定义的其他主体。再分发时须保留许可声明及排除条款。第三方组件沿用各自的许可证。
